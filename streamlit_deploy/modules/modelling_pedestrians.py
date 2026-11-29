@@ -42,6 +42,7 @@ MODEL_ID = 'pedestrian_corridor'
 MAX_AGENTS = 400
 MAX_TICKS = 2000
 MAX_LENGTH, MAX_WIDTH = 120, 40
+MAX_SEED = 10**9
 PRESETS = {
     'mixed': {'label': 'Mixed counterflow', 'length': 60, 'width': 12, 'n_agents': 80, 'obstacle': 'none'},
     'dense': {'label': 'Denser counterflow', 'length': 60, 'width': 12, 'n_agents': 200, 'obstacle': 'none'},
@@ -89,7 +90,9 @@ def validate(cfg):
         e.append(f'Initial population must lie between 0 and {MAX_AGENTS}.')
     elif not e and cfg.n_agents > 0.7 * len(np.argwhere(build_open(cfg))):
         e.append('Initial population exceeds 70% of the accessible cells; reduce it or enlarge the corridor.')
-    for name in ('balance', 'p_move', 'arrival_rate'):
+    if not 0.1 <= cfg.p_move <= 1.0:
+        e.append('Movement probability must lie between 0.1 and 1.')
+    for name in ('balance', 'arrival_rate'):
         if not 0.0 <= getattr(cfg, name) <= 1.0:
             e.append(f'{name} must lie between 0 and 1.')
     if not 0 <= cfg.look_ahead <= 10:
@@ -99,8 +102,8 @@ def validate(cfg):
             e.append(f'{name} must lie between 0 and 5.')
     if not 1 <= cfg.sample_every <= 50:
         e.append('Sampling interval must lie between 1 and 50 ticks.')
-    if not isinstance(cfg.seed, int) or cfg.seed < 0:
-        e.append('The seed must be a non-negative integer.')
+    if not isinstance(cfg.seed, int) or not 0 <= cfg.seed <= MAX_SEED:
+        e.append(f'The seed must be a whole number between 0 and {MAX_SEED:,}.')
     return e
 
 

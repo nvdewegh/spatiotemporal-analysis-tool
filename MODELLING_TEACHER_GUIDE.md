@@ -8,6 +8,19 @@ Inverse PDP is not part of this extension. It will receive a separate specificat
 
 Sidebar → **Area → Modelling**. No dataset is needed. Inside: **Cellular automata** and **Agent-based modelling** (→ *Ant foraging*, *Pedestrian corridor*). The learning activities are in the *Learning activities* expander below each model. Each model also has an expander with its entities, environment, rules, what emerges and its assumptions.
 
+## Classroom demonstrations
+
+Each model has a **Load demonstration** button at the top of its settings column. It applies a complete, tested configuration, clears earlier comparisons and batches, and pauses at step 0.
+
+- **Game of Life:**
+  1. Choose *Course example: 3 × 5 blinker*, *Glider* or *Gosper glider gun*, then press **Load demonstration**. All three use B3/S23, Moore radius 1, synchronous updates and a bounded grid.
+  2. For the blinker, press **Step** twice: (1,1), (1,2), (1,3) → (0,2), (1,2), (2,2) → back again. Then press **Reset**.
+  3. For the glider, press **Step** four times (or **Run** 4): the pattern has moved one cell down and one to the right.
+- **Ant foraging:** press **Load demonstration** (default layout, 50 ants, seed 1), then **Run** and **Pause**. Use *Inspect one ant* to follow a single ant, and *Compare* to show the runs without pheromone following and with stronger evaporation.
+- **Pedestrian corridor:** press **Load demonstration** (mixed counterflow, 80 pedestrians, seed 1), then **Run** and **Pause**. Open *Compare* to set the baseline against the run without a passing-side preference. Present the outcome as partial directional streams, not permanent lanes.
+
+Each model keeps its settings while you visit another model or the Analysis area. Changing a setting during playback pauses the run; press **Initialise** to apply it.
+
 ## Course components and their controls
 
 | Course element | Implemented controls |

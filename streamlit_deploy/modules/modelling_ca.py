@@ -29,6 +29,7 @@ import numpy as np
 
 MODEL_ID = 'cellular_automata'
 MAX_SIDE = 150
+MAX_SEED = 10**9
 MAX_GENERATIONS_PER_RUN = 5000
 MAX_STORED_STATES = 400          # grid snapshots kept for export (older ones are thinned predictably)
 
@@ -164,8 +165,8 @@ def validate(cfg):
             errors.append(f'{name} counts must lie between 0 and {m} for the selected neighbourhood.')
     if not 0.0 <= cfg.density <= 1.0:
         errors.append('Initial live-cell probability must lie between 0 and 1.')
-    if not isinstance(cfg.seed, int) or cfg.seed < 0:
-        errors.append('The seed must be a non-negative integer.')
+    if not isinstance(cfg.seed, int) or not 0 <= cfg.seed <= MAX_SEED:
+        errors.append(f'The seed must be a whole number between 0 and {MAX_SEED:,}.')
     preset = PRESETS.get(cfg.preset)
     if preset and preset['cells']:
         h = max(r for r, _ in preset['cells']) + 1
@@ -210,14 +211,46 @@ def next_state_of(alive, count, birth, survival):
     return 1 if (count in survival if alive else count in birth) else 0
 
 
+def _counts_text(values):
+    values = sorted(values)
+    if not values:
+        return 'no count'
+    if len(values) == 1:
+        return f'exactly {values[0]}'
+    return ', '.join(map(str, values[:-1])) + f' or {values[-1]}'
+
+
+def _contiguous(values):
+    values = sorted(values)
+    return bool(values) and values == list(range(values[0], values[-1] + 1))
+
+
 def rule_applied(alive, count, birth, survival):
-    """Short explanation of the rule that decides a cell's next state."""
+    """
+    Short explanation of the rule that decides a cell's next state, derived from the active rule.
+    Underpopulation / overcrowding are named only when the survival set is one unbroken range of counts
+    (as in S23); otherwise the death is explained as a count outside the survival set.
+    """
     if alive:
         if count in survival:
             return 'survival'
-        lo = min(survival) if survival else None
-        return 'death by underpopulation' if lo is None or count < lo else 'death by overcrowding'
+        if _contiguous(survival):
+            return 'death by underpopulation' if count < min(survival) else 'death by overcrowding'
+        return f'death: {count} is not in the survival set S{"".join(map(str, sorted(survival)))}'
     return 'birth' if count in birth else 'stays dead'
+
+
+def rule_explanation(birth, survival):
+    """One-sentence reading of a B/S rule, e.g. for B3/S23."""
+    text = (f'{rule_text(birth, survival)}: a dead cell with {_counts_text(birth)} live neighbours is born; '
+            f'a live cell with {_counts_text(survival)} live neighbours survives; every other cell is dead in the '
+            'next step.')
+    if _contiguous(survival):
+        text += (f' Live cells with fewer than {min(survival)} neighbours die of underpopulation, with more than '
+                 f'{max(survival)} of overcrowding.')
+    elif survival:
+        text += ' The survival set is not one unbroken range, so deaths are simply counts outside that set.'
+    return text
 
 
 def _step_synchronous(grid, cfg):

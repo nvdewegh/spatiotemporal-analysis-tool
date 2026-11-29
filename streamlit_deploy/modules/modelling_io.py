@@ -136,3 +136,20 @@ def complete_support(df, start, end):
 
 def estimate_rows(n_agents, ticks, sample_every, replicates=1):
     return int(n_agents * (ticks // sample_every + 1) * replicates)
+
+
+def batch_row_estimate(model_id, cfg, ticks, replicates):
+    """
+    Upper estimate of trajectory rows for a replicate batch. Ants: constant population (n_ants).
+    Pedestrians: the initial population, or with arrivals the most that can be present at once
+    (accessible cells, capped by the agent limit).
+    """
+    if model_id == ants.MODEL_ID:
+        n = cfg.n_ants
+    elif model_id == ped.MODEL_ID:
+        n = cfg.n_agents
+        if cfg.arrival_rate > 0:
+            n = max(n, min(ped.MAX_AGENTS, int(ped.build_open(cfg).sum())))
+    else:
+        raise ValueError(f'No trajectories for model {model_id!r}')
+    return estimate_rows(n, ticks, cfg.sample_every, replicates)

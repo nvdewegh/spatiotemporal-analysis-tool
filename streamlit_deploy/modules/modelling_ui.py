@@ -35,11 +35,58 @@ def _wkey(model, field):
 
 
 def _set_default(model, cfg):
-    """Give every settings widget its default value once."""
+    """
+    Give every settings widget its value: the model's remembered settings when Streamlit has dropped the
+    widget state (after visiting another model), otherwise the default.
+    """
+    saved = st.session_state.get(f'mdl_saved_{model}', {})
     for name, value in cfg.to_dict().items():
         key = _wkey(model, name)
         if key not in st.session_state:
+            value = saved.get(name, value)
             st.session_state[key] = ','.join(map(str, value)) if isinstance(value, list) else value
+
+
+def _remember(model, cfg):
+    """Keep the current widget values outside Streamlit's temporary widget state."""
+    st.session_state[f'mdl_saved_{model}'] = {name: st.session_state[_wkey(model, name)] for name in cfg.to_dict()}
+
+
+# Results that belong to one source run (comparison / batch) and selections that refer to its agents
+RESULT_KEYS = {'cellular_automata': ['mdl_ca_cmp'], 'ant_foraging': ['mdl_ant_cmp', 'mdl_ant_selected'],
+               'pedestrian_corridor': ['mdl_ped_cmp', 'mdl_ped_selected']}
+
+
+def _clear_results(model):
+    for key in RESULT_KEYS[model]:
+        st.session_state.pop(key, None)
+    _state(model).pop('batch', None)
+
+
+def _run_signature(run):
+    """Identifies the source of derived results: the full settings plus the exact initial state."""
+    initial = getattr(run, 'initial', None)
+    return (json.dumps(run.cfg.to_dict(), sort_keys=True),
+            None if initial is None else hash(initial.tobytes()))
+
+
+def _current_result(key, run):
+    """A stored comparison only while it belongs to the displayed run; an outdated one is discarded."""
+    res = st.session_state.get(key)
+    if not isinstance(res, dict) or res.get('sig') != _run_signature(run):
+        st.session_state.pop(key, None)
+        return None
+    return res['data']
+
+
+def _load_demo(model, cfg, run):
+    """Button callback: apply a complete, documented configuration and start it paused at step 0."""
+    _apply_settings_to_widgets(model, cfg)
+    _remember(model, cfg)
+    state = _state(model)
+    state['run'], state['playing'] = run, False
+    _clear_results(model)
+    st.session_state[f'mdl_demo_msg_{model}'] = True
 
 
 def _apply_settings_to_widgets(model, cfg):
@@ -73,10 +120,16 @@ def _settings_box(model, cfg_pending):
 def _playback(model, state, cfg_pending, errors, make_run, unit):
     """Initialise / Run-Pause / Step / Reset / Run N steps. Returns the current run (or None)."""
     run = state['run']
+    if run is not None and state['playing'] and run.cfg.to_dict() != cfg_pending.to_dict():
+        state['playing'] = False
+        st.info('Playback paused because a setting changed. Press **Initialise** to run the new settings.')
+    if st.session_state.pop(f'mdl_demo_msg_{model}', False):
+        st.success('Demonstration loaded and paused at its initial state.')
     c = st.columns([1.2, 1, 1, 1, 1.3, 1])
     if c[0].button('Initialise', key=f'btn_init_{model}', type='primary', disabled=bool(errors),
                    help='Start a new run from the pending settings'):
         state['run'], state['playing'] = make_run(cfg_pending), False
+        _clear_results(model)
         run = state['run']
     playing = state['playing']
     if c[1].button('Pause' if playing else 'Run', key=f'btn_play_{model}', disabled=run is None or not HAS_FRAGMENT):
@@ -95,8 +148,11 @@ def _playback(model, state, cfg_pending, errors, make_run, unit):
         state['playing'] = False
         run.advance(int(n_steps))
     with st.expander('Playback speed (display only)'):
-        st.slider('Seconds between frames', 0.1, 2.0, 0.4, 0.1, key=f'mdl_interval_{model}')
-        st.slider(f'{unit.capitalize()}s per frame', 1, 20, 1, key=f'mdl_perframe_{model}')
+        s = st.session_state
+        st.slider('Seconds between frames', 0.1, 2.0, step=0.1, key=f'mdl_interval_{model}',
+                  **({} if f'mdl_interval_{model}' in s else {'value': 0.4}))
+        st.slider(f'{unit.capitalize()}s per frame', 1, 20, key=f'mdl_perframe_{model}',
+                  **({} if f'mdl_perframe_{model}' in s else {'value': 1}))
         st.caption('Playback speed only changes how often the view is redrawn. The simulated sequence is '
                    'identical however fast or slowly it is shown.')
     if errors:
@@ -198,6 +254,18 @@ def _ca_preset_changed():
         st.session_state[_wkey(CA_M, 'boundary')] = p['boundary']
 
 
+CA_DEMOS = ('course_blinker', 'glider', 'gosper_gun')
+
+
+def _load_ca_demo():
+    preset = st.session_state.get('mdl_ca_demo', 'course_blinker')
+    p = ca.PRESETS[preset]
+    cfg = ca.CAConfig(preset=preset, height=p['height'], width=p['width'], boundary='bounded')  # B3/S23, Moore, synchronous
+    _load_demo(CA_M, cfg, ca.CARun(cfg))
+    st.session_state[f'mdl_perframe_{CA_M}'] = 1
+    st.session_state[f'mdl_interval_{CA_M}'] = 0.5 if preset == 'course_blinker' else 0.3
+
+
 def _ca_pending():
     s = st.session_state
     k = lambda f: s[_wkey(CA_M, f)]
@@ -240,14 +308,24 @@ def render_ca():
     st.subheader('Cellular automata: Game of Life and experiments')
     left, right = st.columns([1, 2.6])
     with left:
+        st.markdown('**Classroom demonstration**')
+        st.selectbox('Demonstration', list(CA_DEMOS), format_func=lambda p: ca.PRESETS[p]['label'],
+                     key='mdl_ca_demo', label_visibility='collapsed')
+        st.button('Load demonstration', key='btn_demo_ca', on_click=_load_ca_demo, use_container_width=True,
+                  help='Canonical Game of Life (B3/S23, Moore radius 1, synchronous, bounded) with the '
+                       'demonstration\'s own grid size; paused at generation 0')
+        st.divider()
         st.selectbox('Preset', list(ca.PRESETS), format_func=lambda p: ca.PRESETS[p]['label'],
                      key=_wkey(CA_M, 'preset'), on_change=_ca_preset_changed)
         st.markdown('**Rule** (B = birth, S = survival)')
         b1, b2 = st.columns(2)
         b1.text_input('Birth counts B', key=_wkey(CA_M, 'birth'))
         b2.text_input('Survival counts S', key=_wkey(CA_M, 'survival'))
-        st.caption('B3/S23: a dead cell with exactly 3 live neighbours is born; a live cell with 2 or 3 survives; '
-                   'every other cell is dead in the next generation.')
+        try:
+            st.caption(ca.rule_explanation(ca.parse_counts(st.session_state[_wkey(CA_M, 'birth')]),
+                                           ca.parse_counts(st.session_state[_wkey(CA_M, 'survival')])))
+        except ValueError:
+            st.caption('Enter whole numbers, e.g. 3 for B and 2,3 for S.')
         st.radio('Boundary', ca.BOUNDARIES, key=_wkey(CA_M, 'boundary'), horizontal=True,
                  format_func={'bounded': 'Bounded (dead exterior)', 'toroidal': 'Toroidal (wrap-around)'}.get)
         with st.expander('Advanced: other automata and initial conditions'):
@@ -264,8 +342,9 @@ def render_ca():
             st.caption('Random sequential: every cell is visited once per sweep, in a fresh seeded permutation, and '
                        'each update is applied immediately. Sequential modes count sweeps, not generations.')
             st.slider('Initial live-cell probability (random preset)', 0.0, 1.0, step=0.05, key=_wkey(CA_M, 'density'))
-            st.number_input('Seed', 0, 10**9, key=_wkey(CA_M, 'seed'))
+            st.number_input('Seed', 0, ca.MAX_SEED, key=_wkey(CA_M, 'seed'))
     cfg_pending, errors = _ca_pending()
+    _remember(CA_M, cfg_pending)
     with right:
         run = _playback(CA_M, state, cfg_pending, errors, lambda c: ca.CARun(c), 'step')
         if state['run'] is None and not errors:
@@ -311,7 +390,8 @@ def _ca_draw(run, live):
     cfg = run.cfg
     m = run.metrics[-1]
     canonical = (cfg.neighbourhood == 'moore' and cfg.birth == (3,) and cfg.survival == (2, 3) and cfg.update == 'synchronous')
-    st.markdown(f"**{run.unit.capitalize()} {run.generation}** · rule **{ca.rule_text(cfg.birth, cfg.survival)}** · "
+    st.markdown(f"**{ca.PRESETS[cfg.preset]['label']}**" + (' (edited)' if run.edited else '') +
+                f" · **{run.unit.capitalize()} {run.generation}** · rule **{ca.rule_text(cfg.birth, cfg.survival)}** · "
                 f"{ca.NEIGHBOURHOOD_LABELS[cfg.neighbourhood].split(',')[0]}"
                 f"{' r = ' + str(cfg.radius) if cfg.neighbourhood == 'moore_ext' else ''} · {cfg.boundary} boundary · "
                 f"{ca.UPDATE_LABELS[cfg.update].lower()}" + (f" · seed {cfg.seed}" if cfg.preset == 'random' or cfg.update == 'random_sequential' else '')
@@ -389,8 +469,7 @@ def _ca_small_tables(run):
     t2.markdown('**Predicted next state (synchronous)**')
     labels = np.vectorize(lambda a, b: ('alive' if b else 'dead') + (' (born)' if b and not a else ' (dies)' if a and not b else ''))
     t2.dataframe(pd.DataFrame(labels(run.grid, nxt), index=idx, columns=cols), use_container_width=True)
-    st.caption('Births: dead cells with exactly 3 live neighbours. Survival: live cells with 2 or 3. '
-               'Underpopulation: live cells with fewer than 2 die. Overcrowding: live cells with more than 3 die.')
+    st.caption(ca.rule_explanation(run.cfg.birth, run.cfg.survival))
 
 
 def _ca_compare(run):
@@ -408,8 +487,8 @@ def _ca_compare(run):
                 a, b = ca.CARun(run.cfg, initial=run.initial, edited=True), ca.CARun(alt_cfg, initial=run.initial, edited=True)
                 a.advance(n)
                 b.advance(n)
-                st.session_state.mdl_ca_cmp = (a, b, setting)
-        res = st.session_state.get('mdl_ca_cmp')
+                st.session_state.mdl_ca_cmp = {'sig': _run_signature(run), 'data': (a, b, setting)}
+        res = _current_result('mdl_ca_cmp', run)
         if res:
             a, b, setting = res
             c1, c2 = st.columns(2)
@@ -477,10 +556,13 @@ def _export_and_handoff(model, state, run, use_for_analysis, label, filter_suppo
                              help='Every replicate starts from the initial state of the base seed; only the seed '
                                   'of the dynamics differs (seed + replicate number). Needed for paired comparisons '
                                   'of the same agent IDs, e.g. forward PDP.')
-        n_agents = getattr(run.cfg, 'n_agents', 0)
-        est = mio.estimate_rows(n_agents * (2 if model == ped.MODEL_ID else 1), int(ticks), run.cfg.sample_every, int(n_rep))
-        st.caption(f'Estimated rows: about {est:,} (limit {mio.MAX_TRAJECTORY_ROWS:,}).')
-        if st.button('Run replicate batch', key=f'btn_rep_{model}', disabled=est > mio.MAX_TRAJECTORY_ROWS):
+        est = mio.batch_row_estimate(model, run.cfg, int(ticks), int(n_rep))
+        too_large = est > mio.MAX_TRAJECTORY_ROWS
+        st.caption(f'Estimated rows: at most about {est:,} (limit {mio.MAX_TRAJECTORY_ROWS:,}).')
+        if too_large:
+            st.warning('This batch would exceed the row limit. Use fewer replicates or ticks, or a larger '
+                       'sampling interval.')
+        if st.button('Run replicate batch', key=f'btn_rep_{model}', disabled=too_large) and not too_large:
             frames, manifest, metrics = [], [], []
             for k in range(int(n_rep)):
                 cfg_k = type(run.cfg).from_dict({**run.cfg.to_dict(), 'seed': run.cfg.seed + k})
@@ -506,6 +588,9 @@ def _export_and_handoff(model, state, run, use_for_analysis, label, filter_suppo
                         help='Pedestrians who enter late or exit early have shorter records. They are removed rather '
                              'than padded with invented positions. Applied when the batch is run.')
         batch = state.get('batch')
+        if batch and batch['settings'] != run.cfg.to_dict():
+            state.pop('batch', None)          # produced by other settings: never shown as current
+            batch = None
         if batch:
             df = batch['df']
             st.success(f"Batch: {len(batch['manifest'])} replicates, {df.obj.nunique() if len(df) else 0} agent IDs, "
@@ -542,6 +627,13 @@ def _ant_paired(cfg, init_seed, config_id):
 ANT_M = ants.MODEL_ID
 
 
+def _load_ant_demo():
+    cfg = ants.AntConfig()            # tested defaults: two sources, 50 ants, seed 1, pheromone following
+    _load_demo(ANT_M, cfg, ants.AntRun(cfg))
+    st.session_state[f'mdl_interval_{ANT_M}'] = 0.3
+    st.session_state[f'mdl_perframe_{ANT_M}'] = 2
+
+
 def render_ants(use_for_analysis):
     state = _state(ANT_M)
     _set_default(ANT_M, ants.AntConfig())
@@ -549,25 +641,30 @@ def render_ants(use_for_analysis):
     left, right = st.columns([1, 2.6])
     k = lambda f: _wkey(ANT_M, f)
     with left:
+        st.button('Load demonstration', key='btn_demo_ants', on_click=_load_ant_demo, use_container_width=True,
+                  help='Tested default layout (two food sources), 50 ants, seed 1, pheromone following on; '
+                       'paused at tick 0')
+        st.divider()
         st.selectbox('Layout', list(ants.LAYOUTS), format_func=ants.LAYOUTS.get, key=k('layout'))
         st.number_input('Ants', 1, ants.MAX_ANTS, key=k('n_ants'))
-        st.number_input('Seed', 0, 10**9, key=k('seed'))
+        st.number_input('Seed', 0, ants.MAX_SEED, key=k('seed'))
         st.checkbox('Searching ants follow pheromone', key=k('follow_pheromone'))
         st.slider('Exploration probability', 0.0, 1.0, step=0.05, key=k('exploration'),
                   help='Chance per tick that a searching ant ignores pheromone and picks a random cell ahead')
-        st.slider('Evaporation per tick', 0.0, 0.5, step=0.01, key=k('evaporation'))
+        st.slider('Evaporation per tick', 0.0, 1.0, step=0.01, key=k('evaporation'))
         with st.expander('Advanced (demonstration settings)'):
-            st.slider('Pheromone sensitivity', 0.0, 100.0, step=1.0, key=k('sensitivity'))
-            st.slider('Deposit per tick (returning ant)', 0.0, 5.0, step=0.1, key=k('deposit'))
+            st.slider('Pheromone sensitivity', 0.0, ants.MAX_SENSITIVITY, step=1.0, key=k('sensitivity'))
+            st.slider('Deposit per tick (returning ant)', 0.0, ants.MAX_DEPOSIT, step=0.1, key=k('deposit'))
             st.slider('Diffusion fraction', 0.0, 1.0, step=0.05, key=k('diffusion'))
             st.number_input('Food per source', 1, 1000, key=k('food_per_source'))
-            st.number_input('Near source: columns from nest', 6, 60, key=k('near_distance'))
-            st.number_input('Far source: columns from nest', 7, 90, key=k('far_distance'))
+            st.number_input('Near source: columns from nest', 6, ants.MAX_SIDE, key=k('near_distance'))
+            st.number_input('Far source: columns from nest', 7, ants.MAX_SIDE, key=k('far_distance'))
             g1, g2 = st.columns(2)
             g1.number_input('Width', 30, ants.MAX_SIDE, key=k('width'))
             g2.number_input('Height', 20, ants.MAX_SIDE, key=k('height'))
             st.number_input('Trajectory sampling (every n ticks)', 1, 50, key=k('sample_every'))
     cfg_pending = _pending(ANT_M, ants.AntConfig)
+    _remember(ANT_M, cfg_pending)
     errors = ants.validate(cfg_pending)
     with right:
         run = _playback(ANT_M, state, cfg_pending, errors, lambda c: ants.AntRun(c), 'tick')
@@ -635,7 +732,9 @@ def _ant_figure(run, height=470, selected=None):
 
 def _ant_draw(run, live):
     m = run.metrics[-1]
-    st.markdown(f"**Tick {run.tick}** · seed {run.cfg.seed} · delivered **{m['delivered']}** · searching {m['searching']} "
+    st.markdown(f"**{ants.LAYOUTS[run.cfg.layout]}**, {run.cfg.n_ants} ants, pheromone following "
+                f"{'on' if run.cfg.follow_pheromone else 'off'}  \n"
+                f"**Tick {run.tick}** · seed {run.cfg.seed} · delivered **{m['delivered']}** · searching {m['searching']} "
                 f"· returning {m['returning']} · food remaining {m['food_remaining']} of {run.initial_food}")
     sel = st.session_state.get('mdl_ant_selected') if not live else None
     st.plotly_chart(_ant_figure(run, selected=sel), use_container_width=True, key=None if live else 'ant_fig')
@@ -669,7 +768,7 @@ def _ant_charts(run):
 def _ant_compare(run):
     with st.expander('Compare: pheromone following, no following, stronger evaporation'):
         ticks = st.number_input('Ticks', 50, 1500, 400, key='mdl_ant_cmp_ticks')
-        evap = st.slider('Stronger evaporation', 0.0, 0.5, 0.2, 0.01, key='mdl_ant_cmp_evap')
+        evap = st.slider('Stronger evaporation', 0.0, 1.0, 0.2, 0.01, key='mdl_ant_cmp_evap')
         if st.button('Run comparison', key='btn_ant_cmp'):
             base = run.cfg.to_dict()
             variants = {'pheromone following': {**base, 'follow_pheromone': True},
@@ -680,8 +779,8 @@ def _ant_compare(run):
                 r_ = ants.AntRun(ants.AntConfig.from_dict(d))
                 r_.advance(int(ticks))
                 out[name] = [m['delivered'] for m in r_.metrics]
-            st.session_state.mdl_ant_cmp = (out, run.cfg.seed, int(ticks))
-        res = st.session_state.get('mdl_ant_cmp')
+            st.session_state.mdl_ant_cmp = {'sig': _run_signature(run), 'data': (out, run.cfg.seed, int(ticks))}
+        res = _current_result('mdl_ant_cmp', run)
         if res:
             out, seed, ticks = res
             df = pd.DataFrame(out)
@@ -702,6 +801,13 @@ def _ped_preset_changed():
         st.session_state[_wkey(PED_M, f)] = p[f]
 
 
+def _load_ped_demo():
+    cfg = ped.PedConfig()             # tested 'mixed' preset defaults, seed 1
+    _load_demo(PED_M, cfg, ped.PedRun(cfg))
+    st.session_state[f'mdl_interval_{PED_M}'] = 0.3
+    st.session_state[f'mdl_perframe_{PED_M}'] = 1
+
+
 def render_pedestrians(use_for_analysis):
     state = _state(PED_M)
     _set_default(PED_M, ped.PedConfig())
@@ -709,12 +815,16 @@ def render_pedestrians(use_for_analysis):
     left, right = st.columns([1, 2.6])
     k = lambda f: _wkey(PED_M, f)
     with left:
+        st.button('Load demonstration', key='btn_demo_ped', on_click=_load_ped_demo, use_container_width=True,
+                  help='Tested mixed-counterflow preset: 60 × 12 cells, 80 initial pedestrians, ongoing arrivals, '
+                       'seed 1; paused at tick 0')
+        st.divider()
         st.selectbox('Preset', list(ped.PRESETS), format_func=lambda p: ped.PRESETS[p]['label'], key=k('preset'),
                      on_change=_ped_preset_changed)
         st.number_input('Initial pedestrians', 0, ped.MAX_AGENTS, key=k('n_agents'))
         st.slider('Arrival attempts per tick', 0.0, 1.0, step=0.05, key=k('arrival_rate'))
         st.slider('Fraction walking to the right', 0.0, 1.0, step=0.05, key=k('balance'))
-        st.number_input('Seed', 0, 10**9, key=k('seed'))
+        st.number_input('Seed', 0, ped.MAX_SEED, key=k('seed'))
         st.slider('Passing-side preference (own right)', 0.0, 5.0, step=0.1, key=k('passing'))
         st.slider('Look-ahead (cells)', 0, 10, key=k('look_ahead'))
         with st.expander('Advanced (demonstration settings)'):
@@ -729,6 +839,7 @@ def render_pedestrians(use_for_analysis):
             st.selectbox('Obstacle', ['none', 'bottleneck'], key=k('obstacle'))
             st.number_input('Trajectory sampling (every n ticks)', 1, 50, key=k('sample_every'))
     cfg_pending = _pending(PED_M, ped.PedConfig)
+    _remember(PED_M, cfg_pending)
     errors = ped.validate(cfg_pending)
     with right:
         run = _playback(PED_M, state, cfg_pending, errors, lambda c: ped.PedRun(c), 'tick')
@@ -746,7 +857,8 @@ def render_pedestrians(use_for_analysis):
              'by progress, avoidance of opposing walkers ahead (look-ahead), alignment with same-direction walkers, '
              'a preference for passing on their own right and a little noise. All choose from the same snapshot; '
              'conflicts are resolved in a seeded random order (one person per cell, no swaps, no crossing diagonals).',
-             'Directional streams, possibly lanes, and congestion at the bottleneck. Lanes are not programmed: there '
+             'Partial directional streams that form, merge and break up, and congestion at the bottleneck. They are '
+             'not permanent lanes. Lanes are not programmed: there '
              'are no lane centres, no lane assignment and no global controller; whether and how clearly they form '
              'depends on settings, density and seed.',
              'Discrete space, discrete time and a finite action set: a simplified teaching model, not the continuous '
@@ -784,7 +896,8 @@ def _ped_figure(run, height=330, selected=()):
 
 def _ped_draw(run, live):
     m = run.metrics[-1]
-    st.markdown(f"**Tick {run.tick}** · seed {run.cfg.seed} · active {m['active']} (→ {m['active_right']}, "
+    st.markdown(f"**{ped.PRESETS[run.cfg.preset]['label']}**, {run.cfg.length} × {run.cfg.width} cells  \n"
+                f"**Tick {run.tick}** · seed {run.cfg.seed} · active {m['active']} (→ {m['active_right']}, "
                 f"← {m['active_left']}) · exits {m['exits_total']} · failed arrivals {m['failed_arrivals']}")
     sel = tuple(st.session_state.get('mdl_ped_selected', ())) if not live else ()
     st.plotly_chart(_ped_figure(run, selected=sel), use_container_width=True, key=None if live else 'ped_fig')
@@ -844,10 +957,11 @@ def _ped_compare(run):
                 rows.append({'variant': name, 'S (last window)': round(ped.mixing_index(ped.dir_grids_from_traj(r_, int(window))), 3),
                              'exits': r_.metrics[-1]['exits_total'],
                              'mean fraction waiting': round(float(np.mean([m['fraction_waiting'] for m in r_.metrics[1:]])), 3)})
-            st.session_state.mdl_ped_cmp = (pd.DataFrame(rows), run.cfg.seed, int(ticks))
-        res = st.session_state.get('mdl_ped_cmp')
+            st.session_state.mdl_ped_cmp = {'sig': _run_signature(run), 'data': (pd.DataFrame(rows), run.cfg.seed, int(ticks))}
+        res = _current_result('mdl_ped_cmp', run)
         if res:
             df, seed, ticks = res
             st.dataframe(df, hide_index=True, use_container_width=True)
-            st.caption(f'Same corridor, initial population and seed {seed}, {ticks} ticks. Results vary with seed and '
-                       'density; check several seeds before concluding.')
+            st.caption(f'Same corridor, initial population and seed {seed}, {ticks} ticks. Higher S means more '
+                       'segregated directional streams. Expect partial streams that form, merge and break up, not '
+                       'permanent lanes; results vary with seed and density, so check several seeds.')

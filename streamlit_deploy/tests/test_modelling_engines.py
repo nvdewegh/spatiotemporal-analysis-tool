@@ -350,3 +350,34 @@ def test_complete_support_drops_partial_agents():
                        'x': 0.5, 'y': 0.5})
     out = mio.complete_support(df, 0, 1)
     assert sorted(set(map(tuple, out[['config', 'obj']].values))) == [(1, 1), (2, 1)]
+
+
+# ------------------------------------------------------------------------------------------ classroom fixes
+def test_rule_explanations_follow_active_rule():
+    assert ca.rule_applied(1, 1, {3}, {2, 3}) == 'death by underpopulation'
+    assert ca.rule_applied(1, 4, {3}, {2, 3}) == 'death by overcrowding'
+    # Non-contiguous survival set: no under/overpopulation labels
+    assert ca.rule_applied(1, 3, {3}, {2, 4}) == 'death: 3 is not in the survival set S24'
+    assert ca.rule_applied(1, 2, {3}, set()) == 'death: 2 is not in the survival set S'
+    assert ca.rule_applied(0, 6, {3, 6}, {2, 3}) == 'birth'
+    text = ca.rule_explanation((3, 6), (2, 3))
+    assert text.startswith('B36/S23') and '3 or 6' in text and 'fewer than 2' in text
+    assert 'not one unbroken range' in ca.rule_explanation((3,), (1, 4))
+
+
+def test_batch_row_estimate_uses_each_models_population():
+    est = mio.batch_row_estimate(ants.MODEL_ID, ants.AntConfig(), 200, 4)
+    assert est == 50 * 201 * 4                                    # n_ants, not n_agents
+    closed = ped.PedConfig(arrival_rate=0.0)
+    assert mio.batch_row_estimate(ped.MODEL_ID, closed, 200, 4) == 80 * 201 * 4
+    assert mio.batch_row_estimate(ped.MODEL_ID, ped.PedConfig(), 200, 4) >= 80 * 201 * 4
+
+
+@pytest.mark.parametrize('model,field,value', [(ants.MODEL_ID, 'sensitivity', 150.0), (ants.MODEL_ID, 'deposit', 9.0),
+                                               (ants.MODEL_ID, 'seed', 10**10), (ped.MODEL_ID, 'p_move', 0.05),
+                                               (ped.MODEL_ID, 'seed', 10**10), (ca.MODEL_ID, 'seed', 10**10)])
+def test_values_outside_widget_limits_are_rejected(model, field, value):
+    text = json.dumps({'format': 'samtool-model-settings', 'schema_version': 1, 'model': model,
+                       'settings': {field: value}})
+    cfg, errors = mio.parse_settings(text, model)
+    assert cfg is None and errors

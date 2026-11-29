@@ -207,3 +207,191 @@ def test_pedestrian_batch_handoff(upload):
     assert sorted(data.config_source.unique()) == ['Config_1', 'Config_2', 'Config_3']
     at.selectbox(key='analysis_method').set_value('PDP Analysis').run()
     ok(at)
+
+
+# ------------------------------------------------------------------------------------------ classroom fixes
+def test_ca_settings_survive_switching_models(upload):
+    """Confirmed problem: glider with seed 23 -> ABM -> back showed the blinker and seed 1 in the controls."""
+    at = new_session()
+    to_model(at, 'Cellular automata')
+    at.selectbox(key='mdl_cellular_automata_preset').set_value('glider').run()
+    at.number_input(key='mdl_cellular_automata_seed').set_value(23).run()
+    click(at, 'btn_init_cellular_automata')
+    at.radio(key='mdl_family').set_value('Agent-based modelling').run()
+    ok(at)
+    at.radio(key='mdl_family').set_value('Cellular automata').run()
+    ok(at)
+    s = at.session_state
+    assert s['mdl_cellular_automata_preset'] == 'glider' and s['mdl_cellular_automata_seed'] == 23
+    assert run_of(at, 'cellular_automata').cfg.preset == 'glider'
+    assert not any('changed since this run was initialised' in w.value for w in at.warning)
+
+
+def test_ant_and_pedestrian_settings_survive_switching(upload):
+    at = new_session()
+    to_model(at, 'Agent-based modelling', 'Ant foraging')
+    at.number_input(key='mdl_ant_foraging_seed').set_value(5).run()
+    at.radio(key='mdl_abm').set_value('Pedestrian corridor').run()
+    at.number_input(key='mdl_pedestrian_corridor_seed').set_value(8).run()
+    at.radio(key='app_area').set_value('Analysis').run()
+    ok(at)
+    to_model(at, 'Agent-based modelling', 'Ant foraging')
+    assert at.session_state['mdl_ant_foraging_seed'] == 5
+    at.radio(key='mdl_abm').set_value('Pedestrian corridor').run()
+    assert at.session_state['mdl_pedestrian_corridor_seed'] == 8
+
+
+def test_stale_ca_comparison_is_not_shown(upload):
+    """Confirmed problem: a blinker comparison stayed visible after initialising a glider."""
+    at = new_session()
+    to_model(at, 'Cellular automata')
+    click(at, 'btn_ca_cmp')
+    assert at.session_state['mdl_ca_cmp']
+    at.selectbox(key='mdl_cellular_automata_preset').set_value('glider').run()
+    click(at, 'btn_init_cellular_automata')
+    assert 'mdl_ca_cmp' not in at.session_state
+    assert not any('run A' in str(getattr(c, 'proto', '')) for c in at.get('plotly_chart'))
+    # an edited initial state also invalidates a comparison
+    click(at, 'btn_ca_cmp')
+    click(at, 'btn_ca_toggle')
+    assert 'mdl_ca_cmp' not in at.session_state
+
+
+def test_demonstrations_restore_canonical_life(upload):
+    at = new_session()
+    to_model(at, 'Cellular automata')
+    # an earlier experiment with another automaton
+    at.text_input(key='mdl_cellular_automata_birth').set_value('36').run()
+    at.selectbox(key='mdl_cellular_automata_neighbourhood').set_value('von_neumann').run()
+    at.selectbox(key='mdl_cellular_automata_update').set_value('random_sequential').run()
+    at.radio(key='mdl_cellular_automata_boundary').set_value('toroidal').run()
+    click(at, 'btn_init_cellular_automata')
+    click(at, 'btn_ca_cmp')
+    click(at, 'btn_play_cellular_automata')
+    from modules import modelling_ca as ca
+    for demo, shape in (('course_blinker', (3, 5)), ('glider', (20, 20)), ('gosper_gun', (60, 80))):
+        at.selectbox(key='mdl_ca_demo').set_value(demo).run()
+        click(at, 'btn_demo_ca')
+        r = run_of(at, 'cellular_automata')
+        assert (r.cfg.preset, r.grid.shape, r.generation) == (demo, shape, 0)
+        assert (r.cfg.birth, r.cfg.survival, r.cfg.neighbourhood, r.cfg.update, r.cfg.boundary) == \
+            ((3,), (2, 3), 'moore', 'synchronous', 'bounded')
+        assert not at.session_state['mdl_state_cellular_automata']['playing']
+        assert 'mdl_ca_cmp' not in at.session_state
+        assert not any('changed since this run was initialised' in w.value for w in at.warning)
+    # course blinker route: step twice, reset
+    at.selectbox(key='mdl_ca_demo').set_value('course_blinker').run()
+    click(at, 'btn_demo_ca')
+    click(at, 'btn_step_cellular_automata')
+    assert ca.live_cells(run_of(at, 'cellular_automata').grid) == [(0, 2), (1, 2), (2, 2)]
+    click(at, 'btn_step_cellular_automata')
+    assert ca.live_cells(run_of(at, 'cellular_automata').grid) == [(1, 1), (1, 2), (1, 3)]
+    click(at, 'btn_reset_cellular_automata')
+    assert run_of(at, 'cellular_automata').generation == 0
+    # glider route: four generations = diagonal translation by one cell
+    at.selectbox(key='mdl_ca_demo').set_value('glider').run()
+    click(at, 'btn_demo_ca')
+    for _ in range(4):
+        click(at, 'btn_step_cellular_automata')
+    r = run_of(at, 'cellular_automata')
+    assert ca.translation_between(r.initial, r.grid) == (1, 1)
+
+
+def test_ant_demo_route(upload):
+    at = new_session()
+    to_model(at, 'Agent-based modelling', 'Ant foraging')
+    at.number_input(key='mdl_ant_foraging_seed').set_value(9).run()
+    click(at, 'btn_demo_ants')
+    r = run_of(at, 'ant_foraging')
+    assert (r.cfg.n_ants, r.cfg.seed, r.cfg.layout, r.tick) == (50, 1, 'two_sources', 0)
+    assert at.session_state['mdl_ant_foraging_seed'] == 1
+    click(at, 'btn_play_ant_foraging')
+    click(at, 'btn_play_ant_foraging')
+    click(at, 'btn_runn_ant_foraging')
+    at.number_input(key='mdl_ant_selected').set_value(3).run()
+    ok(at)
+    assert any('Ant 3' in m.value for m in at.markdown)
+    click(at, 'btn_ant_cmp')
+    assert at.session_state['mdl_ant_cmp']
+    click(at, 'btn_reset_ant_foraging')
+    assert run_of(at, 'ant_foraging').tick == 0
+    # a new demonstration drops the comparison and the selected ant
+    click(at, 'btn_demo_ants')
+    assert 'mdl_ant_cmp' not in at.session_state and at.session_state['mdl_ant_selected'] == 0
+
+
+def test_pedestrian_demo_route_and_stale_batch(upload):
+    at = new_session()
+    to_model(at, 'Agent-based modelling', 'Pedestrian corridor')
+    click(at, 'btn_demo_ped')
+    r = run_of(at, 'pedestrian_corridor')
+    assert (r.cfg.preset, r.cfg.n_agents, r.cfg.seed, r.tick) == ('mixed', 80, 1, 0)
+    click(at, 'btn_play_pedestrian_corridor')
+    click(at, 'btn_play_pedestrian_corridor')
+    click(at, 'btn_step_pedestrian_corridor')
+    at.number_input(key='mdl_ped_cmp_ticks').set_value(50).run()
+    click(at, 'btn_ped_cmp')
+    df = at.session_state['mdl_ped_cmp']['data'][0]
+    assert list(df.variant)[:2] == ['settings of this run', 'no passing preference']
+    at.number_input(key='mdl_nrep_pedestrian_corridor').set_value(2).run()
+    at.number_input(key='mdl_reptick_pedestrian_corridor').set_value(10).run()
+    click(at, 'btn_rep_pedestrian_corridor')
+    assert at.session_state['mdl_state_pedestrian_corridor'].get('batch')
+    at.number_input(key='mdl_pedestrian_corridor_seed').set_value(2).run()
+    click(at, 'btn_init_pedestrian_corridor')
+    assert 'batch' not in at.session_state['mdl_state_pedestrian_corridor']
+    assert 'mdl_ped_cmp' not in at.session_state
+
+
+def test_structural_change_pauses_playback(upload):
+    at = new_session()
+    to_model(at, 'Agent-based modelling', 'Ant foraging')
+    click(at, 'btn_demo_ants')
+    click(at, 'btn_play_ant_foraging')
+    at.number_input(key='mdl_ant_foraging_n_ants').set_value(80).run()
+    ok(at)
+    assert not at.session_state['mdl_state_ant_foraging']['playing']
+    assert run_of(at, 'ant_foraging').cfg.n_ants == 50              # never applied to the old run
+
+
+@pytest.mark.parametrize('model,family,sub,settings', [
+    ('ant_foraging', 'Agent-based modelling', 'Ant foraging', {'evaporation': 0.9}),
+    ('ant_foraging', 'Agent-based modelling', 'Ant foraging', {'sensitivity': 100.0, 'deposit': 5.0, 'diffusion': 1.0}),
+    ('pedestrian_corridor', 'Agent-based modelling', 'Pedestrian corridor', {'p_move': 0.1, 'noise': 5.0}),
+    ('cellular_automata', 'Cellular automata', None, {'seed': 10**9, 'density': 1.0})])
+def test_import_of_extreme_valid_values_renders(upload, model, family, sub, settings):
+    """Confirmed problem: importing evaporation 0.9 crashed the interface (slider maximum 0.5)."""
+    at = new_session()
+    to_model(at, family, sub)
+    text = json.dumps({'format': 'samtool-model-settings', 'schema_version': 1, 'model': model, 'settings': settings})
+    at.text_area(key=f'mdl_import_{model}').set_value(text).run()
+    click(at, f'btn_imp_{model}')
+    for name, value in settings.items():
+        assert at.session_state[f'mdl_{model}_{name}'] == value
+    click(at, f'btn_init_{model}')
+
+
+def test_rejected_import_keeps_working_state(upload):
+    at = new_session()
+    to_model(at, 'Agent-based modelling', 'Ant foraging')
+    click(at, 'btn_demo_ants')
+    before = run_of(at, 'ant_foraging')
+    bad = json.dumps({'format': 'samtool-model-settings', 'schema_version': 1, 'model': 'ant_foraging',
+                      'settings': {'evaporation': 1.5}})
+    at.text_area(key='mdl_import_ant_foraging').set_value(bad).run()
+    click(at, 'btn_imp_ant_foraging')
+    assert at.error and at.session_state['mdl_ant_foraging_evaporation'] == 0.02
+    assert run_of(at, 'ant_foraging') is before
+
+
+def test_ant_batch_estimate_is_shown_and_enforced(upload):
+    at = new_session()
+    to_model(at, 'Agent-based modelling', 'Ant foraging')
+    click(at, 'btn_demo_ants')
+    assert any('Estimated rows: at most about 40,200' in c.value for c in at.caption)
+    at.number_input(key='mdl_ant_foraging_n_ants').set_value(300).run()
+    click(at, 'btn_init_ant_foraging')
+    at.number_input(key='mdl_nrep_ant_foraging').set_value(8).run()
+    at.number_input(key='mdl_reptick_ant_foraging').set_value(1000).run()
+    ok(at)
+    assert at.button(key='btn_rep_ant_foraging').disabled

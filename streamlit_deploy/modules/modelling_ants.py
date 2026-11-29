@@ -40,6 +40,9 @@ MODEL_ID = 'ant_foraging'
 MAX_ANTS = 300
 MAX_TICKS = 3000
 MAX_SIDE = 100
+MAX_SEED = 10**9
+MAX_SENSITIVITY = 100.0
+MAX_DEPOSIT = 5.0
 HEADINGS = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)]   # (drow, dcol), 45-degree steps
 LAYOUTS = {'two_sources': 'Two food sources at different distances',
            'obstacle': 'Two food sources with a wall in front of the near source'}
@@ -82,14 +85,18 @@ def validate(cfg):
     for name in ('exploration', 'diffusion', 'evaporation'):
         if not 0.0 <= getattr(cfg, name) <= 1.0:
             e.append(f'{name.capitalize()} must be a fraction between 0 and 1.')
-    if cfg.sensitivity < 0 or cfg.deposit < 0:
-        e.append('Sensitivity and deposition must be non-negative.')
+    if not 0 <= cfg.sensitivity <= MAX_SENSITIVITY:
+        e.append(f'Pheromone sensitivity must lie between 0 and {MAX_SENSITIVITY:g}.')
+    if not 0 <= cfg.deposit <= MAX_DEPOSIT:
+        e.append(f'Deposit must lie between 0 and {MAX_DEPOSIT:g}.')
+    if not (6 <= cfg.near_distance <= MAX_SIDE and 7 <= cfg.far_distance <= MAX_SIDE):
+        e.append(f'Food distances must lie between 6 and {MAX_SIDE} columns.')
     if not 1 <= cfg.food_per_source <= 1000:
         e.append('Food per source must lie between 1 and 1000.')
     if not 1 <= cfg.sample_every <= 50:
         e.append('Sampling interval must lie between 1 and 50 ticks.')
-    if not isinstance(cfg.seed, int) or cfg.seed < 0:
-        e.append('The seed must be a non-negative integer.')
+    if not isinstance(cfg.seed, int) or not 0 <= cfg.seed <= MAX_SEED:
+        e.append(f'The seed must be a whole number between 0 and {MAX_SEED:,}.')
     if not e:
         nest_c = 6
         if not (nest_c + 6 <= nest_c + cfg.near_distance < nest_c + cfg.far_distance <= cfg.width - 4):
