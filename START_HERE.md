@@ -9,7 +9,7 @@ SAMTool is a Streamlit web application for exploring and analysing spatiotempora
 - **PDP Analysis** – Point Descriptor Precedence (fundamental, buffer and rough variants)
 - **Outlier Detection**
 - **Heat Maps**
-- **QTC** – Qualitative Trajectory Calculus (QTC-B21 and QTC-C21) for one pair of objects; see `docs/STAM_QTC_inverse_progress.md`
+- **QTC** – Qualitative Trajectory Calculus (QTC-B21 and QTC-C21) for every pair of the selected objects, with playback, events and exports; see `docs/QTC_INVERSE_TEACHER_GUIDE.md`
 
 A second area, **Modelling** (sidebar: *Area → Modelling*), generates patterns and movement data from explicit rules. It needs no uploaded file. See section 3 below.
 
@@ -64,11 +64,13 @@ A sixth column is optional: either a configuration name or an events column.
 
 ## 3. Modelling
 
-Choose **Area → Modelling** at the top of the sidebar. Three interactive models are available:
+Choose **Area → Modelling** at the top of the sidebar. Five model families are available (the first three are simulations, the last two generate data from a qualitative target):
 
 - **Cellular automata**: Conway's Game of Life (B3/S23, synchronous updates), with presets (*Course example: 3 × 5 blinker*, empty grid, block, blinker, glider, Gosper glider gun, seeded random state) and experiments with the six CA components (grid size, boundary, neighbourhood, birth/survival rule, update sequence).
 - **Agent-based modelling → Ant foraging**: ants search, collect food, return to the nest and leave pheromone trails.
 - **Agent-based modelling → Pedestrian corridor**: two groups walk in opposite directions in a corridor.
+- **Inverse PDP**: generates configurations with exactly the same PDP matrices as a frozen target (a preset or your last PDP analysis). The default is the course heuristic: local movement and step halving. **Hit-and-Run** is a separately labelled alternative for supported targets.
+- **Inverse QTC**: generates other trajectories of one pair with exactly the same QTC sequence (the overtaking preset, or a target stored in Analysis → QTC).
 
 Every model has **Initialise** (start a run from the settings shown), **Run / Pause**, **Step**, **Reset** (back to the exact initial state) and **Run N**. If you change a setting, the view keeps showing the old run, with a warning, until you press **Initialise**. Playback speed changes only the display, never the simulated result. *Save or load settings* exports or imports the settings as JSON (with model identifier and schema version).
 
@@ -88,6 +90,20 @@ The Game of Life exports grid states (`generation,row,col` of the live cells), m
 **Analysing a simulation.** *Use this run for analysis* (or *Use replicate batch for analysis*) makes the simulated data the active dataset and switches to the Analysis area. The sidebar then shows that the data are simulated. Your uploaded dataset is kept, and **Return to observed data** restores it. Results computed for the other dataset are cleared when you switch. Use a **replicate batch** (several configurations) for methods that compare configurations, such as Clustering or PDP. For forward PDP, tick *Same initial population* so that every configuration contains the same agent IDs. For pedestrians, keep *complete support*: walkers who enter late or leave early are removed, not padded with invented positions.
 
 More background for teachers: `MODELLING_TEACHER_GUIDE.md`.
+
+### QTC and inverse methods: classroom example
+
+*Analysis → QTC* computes QTC-B21 or QTC-C21 for every pair of the selected objects. The saved **overtaking example** has 2 objects, 13 observations 1 s apart, in metres. To load it without uploading anything, press **Or load the QTC overtaking example** on the start page, or **Load overtaking example** in the QTC view.
+
+The same data serve all inverse methods:
+- *Inverse PDP*: preset *Overtaking, full episode*;
+- *Inverse QTC*: preset *Overtaking*.
+
+Generated trajectories go to Analysis with **Use for analysis**. **Return to observed data** brings back your own upload.
+
+- Teacher guide with the click-by-click demonstration: `docs/QTC_INVERSE_TEACHER_GUIDE.md`.
+- Conventions, provenance and tests: `docs/STAM_QTC_inverse_progress.md`.
+- Precomputed fallback files: `docs/examples/`.
 
 ## 4. Where things are in the code
 
