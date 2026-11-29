@@ -9,6 +9,7 @@ SAMTool is a Streamlit web application for exploring and analysing spatiotempora
 - **PDP Analysis** – Point Descriptor Precedence (fundamental, buffer and rough variants)
 - **Outlier Detection**
 - **Heat Maps**
+- **QTC** – Qualitative Trajectory Calculus (QTC-B21 and QTC-C21) for one pair of objects; see `docs/STAM_QTC_inverse_progress.md`
 
 A second area, **Modelling** (sidebar: *Area → Modelling*), generates patterns and movement data from explicit rules. It needs no uploaded file. See section 3 below.
 

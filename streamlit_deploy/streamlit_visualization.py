@@ -75,6 +75,7 @@ from modules import navigation
 from modules import pdp_reference_systems
 from modules import point_size_clustering as psc
 from modules import modelling_ui, modelling_io
+from modules import qtc_ui
 import pdp_reference_ui
 
 # Settings saved in the browser and restored on the next visit (session-state keys)
@@ -85,7 +86,7 @@ PERSISTED_SETTINGS = ['court_type', 'show_court_background', 'sidebar_configs', 
                       'pdp_reference_system', 'pdp_c4_estimator']
 COURT_OPTIONS = ["No selection", "Football", "Tennis"]
 ANALYSIS_METHODS = ["Visual Exploration", "Clustering", "Association Rules", "Sequence Analysis",
-                    "PDP Analysis", "Outlier Detection", "Heat Maps", "Extra"]
+                    "PDP Analysis", "Outlier Detection", "Heat Maps", "QTC", "Extra"]
 SETTINGS_FORMAT = 'samtool-settings'
 SETTINGS_VERSION = 1
 
@@ -9379,13 +9380,15 @@ Each window captures a snapshot of spatial relationships at different points in 
             st.markdown('---')
             st.success("**Analysis Complete!** All steps finished. Use the tabs above to export results and view summary.")
     
+    elif analysis_method == "QTC":
+        qtc_ui.render(df, court_type, create_pitch_figure, render_interactive_chart)
+
     elif analysis_method == "Extra":
         st.header("Extra Analysis Methods")
 
         extra_methods = [
             "Heat map animations",
-            "PDP",
-            "QTC"
+            "PDP"
         ]
 
         selected_extra_method = st.selectbox(
@@ -9669,159 +9672,7 @@ Each window captures a snapshot of spatial relationships at different points in 
                         
                         if stats_data:
                             st.dataframe(pd.DataFrame(stats_data).round(2))
-            
-        elif selected_extra_method == "QTC":
-            st.subheader("QTC (Qualitative Trajectory Calculus)")
-            st.info("This method uses qualitative representations to characterize trajectory relationships.")
-            
-            if len(selected_objects) < 2:
-                st.warning("QTC requires at least 2 objects. Please select more objects.")
-            else:
-                if st.button("Calculate QTC", key="run_qtc"):
-                    with st.spinner("Calculating qualitative trajectory calculus..."):
-                        # Get first two trajectories for demonstration
-                        traj_data = []
-                        traj_ids = []
-                        
-                        for config in selected_configs[:1]:  # Use first config
-                            for obj_id in selected_objects[:2]:  # Use first two objects
-                                obj_data = df[(df['obj'] == obj_id) & 
-                                            (df['config_source'] == config) &
-                                            (df['tst'] >= start_time) & 
-                                            (df['tst'] <= end_time)].sort_values('tst')
-                                
-                                if len(obj_data) >= 2:
-                                    traj_data.append(obj_data[['tst', 'x', 'y']].values)
-                                    traj_ids.append(f"{config}-Obj{obj_id}")
-                        
-                        if len(traj_data) < 2:
-                            st.error("Need at least 2 valid trajectories.")
-                        else:
-                            st.info(f"Analysing QTC between {traj_ids[0]} and {traj_ids[1]}")
-                            
-                            # Find common time steps
-                            times1 = set(traj_data[0][:, 0])
-                            times2 = set(traj_data[1][:, 0])
-                            common_times = sorted(times1 & times2)
-                            
-                            if len(common_times) < 2:
-                                st.error("Trajectories don't overlap in time.")
-                            else:
-                                # Calculate QTC values
-                                qtc_values = []
-                                
-                                for i in range(len(common_times) - 1):
-                                    t1 = common_times[i]
-                                    t2 = common_times[i + 1]
-                                    
-                                    # Get positions at both times
-                                    idx1_t1 = np.where(traj_data[0][:, 0] == t1)[0][0]
-                                    idx1_t2 = np.where(traj_data[0][:, 0] == t2)[0][0]
-                                    idx2_t1 = np.where(traj_data[1][:, 0] == t1)[0][0]
-                                    idx2_t2 = np.where(traj_data[1][:, 0] == t2)[0][0]
-                                    
-                                    pos1_t1 = traj_data[0][idx1_t1, 1:3]
-                                    pos1_t2 = traj_data[0][idx1_t2, 1:3]
-                                    pos2_t1 = traj_data[1][idx2_t1, 1:3]
-                                    pos2_t2 = traj_data[1][idx2_t2, 1:3]
-                                    
-                                    # Calculate distance at both times
-                                    dist_t1 = euclidean(pos1_t1, pos2_t1)
-                                    dist_t2 = euclidean(pos1_t2, pos2_t2)
-                                    
-                                    # QTC Basic: are objects getting closer (-), staying same (0), or moving apart (+)
-                                    threshold = 0.5  # meters
-                                    if dist_t2 < dist_t1 - threshold:
-                                        qtc = "-"  # Getting closer
-                                    elif dist_t2 > dist_t1 + threshold:
-                                        qtc = "+"  # Moving apart
-                                    else:
-                                        qtc = "0"  # Stable distance
-                                    
-                                    qtc_values.append({
-                                        'time': t1,
-                                        'distance_t1': dist_t1,
-                                        'distance_t2': dist_t2,
-                                        'qtc': qtc
-                                    })
-                                
-                                # Display QTC sequence
-                                st.subheader("QTC Sequence")
-                                qtc_sequence = ''.join([v['qtc'] for v in qtc_values])
-                                st.code(qtc_sequence)
-                                
-                                st.write("**Legend:**")
-                                st.write("- `-`: Objects getting closer")
-                                st.write("- `0`: Distance stable")
-                                st.write("- `+`: Objects moving apart")
-                                
-                                # Plot distance over time
-                                st.subheader("Distance Over Time")
-                                fig = go.Figure()
-                                
-                                times = [v['time'] for v in qtc_values]
-                                dists = [v['distance_t1'] for v in qtc_values]
-                                qtcs = [v['qtc'] for v in qtc_values]
-                                
-                                # Color points by QTC value
-                                colors = ['red' if q == '-' else 'gray' if q == '0' else 'blue' 
-                                         for q in qtcs]
-                                
-                                fig.add_trace(go.Scatter(
-                                    x=times,
-                                    y=dists,
-                                    mode='lines+markers',
-                                    marker=dict(color=colors, size=8),
-                                    line=dict(color='lightgray'),
-                                    name='Distance',
-                                    hovertemplate='Time: %{x}<br>Distance: %{y:.2f}m<extra></extra>'
-                                ))
-                                
-                                fig.update_layout(
-                                    title=f"Distance between {traj_ids[0]} and {traj_ids[1]}",
-                                    xaxis_title="Time",
-                                    yaxis_title="Distance (meters)",
-                                    height=500
-                                )
-                                st.plotly_chart(fig, use_container_width=True)
-                                
-                                # QTC statistics
-                                st.subheader("QTC Statistics")
-                                qtc_counts = pd.Series(qtcs).value_counts()
-                                col1, col2, col3 = st.columns(3)
-                                with col1:
-                                    st.metric("Getting Closer", qtc_counts.get('-', 0))
-                                with col2:
-                                    st.metric("Stable", qtc_counts.get('0', 0))
-                                with col3:
-                                    st.metric("Moving Apart", qtc_counts.get('+', 0))
-                                
-                                # Visualize trajectories
-                                st.subheader("Trajectory Visualisation")
-                                fig_traj = create_pitch_figure(court_type)
-                                
-                                for idx, traj_id in enumerate(traj_ids[:2]):
-                                    config, obj_part = traj_id.split('-Obj')
-                                    obj_id = int(float(obj_part))
-                                    
-                                    obj_data = df[(df['obj'] == obj_id) & 
-                                                (df['config_source'] == config) &
-                                                (df['tst'] >= start_time) & 
-                                                (df['tst'] <= end_time)].sort_values('tst')
-                                    
-                                    color = ['blue', 'red'][idx]
-                                    fig_traj.add_trace(go.Scatter(
-                                        x=obj_data['x'],
-                                        y=obj_data['y'],
-                                        mode='lines+markers',
-                                        name=traj_id,
-                                        line=dict(color=color, width=2),
-                                        marker=dict(size=4, color=color)
-                                    ))
-                                
-                                # Determine if we should use container width based on court type
-                                use_container_width = (court_type == 'Football')
-                                render_interactive_chart(fig_traj, "Trajectories analysed with QTC", use_container_width=use_container_width)
+
 
 # Run the app
 if __name__ == "__main__":
