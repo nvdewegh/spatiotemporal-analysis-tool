@@ -53,7 +53,7 @@ def tuple_text(symbols):
     return None if any(s is None for s in symbols) else '(' + ', '.join(symbols) + ')'
 
 
-def component_values(K, L):
+def component_values(K, L, scale=None):
     """
     (n, 4) array of A, B, D, E for positions K, L of shape (n, 2). Rows 0 and n-1 are NaN (centred rule).
     D and E are NaN where k and l coincide at step i (the line k-l is undefined); A and B stay defined.
@@ -70,7 +70,8 @@ def component_values(K, L):
     out[1:-1, 1] = np.hypot(*(lp - k).T) - np.hypot(*(lm - k).T)
     r = l - k
     rn = np.hypot(*r.T)
-    scale = max(1.0, float(np.nanmax(np.abs(np.r_[K.ravel(), L.ravel()]))))
+    if scale is None:     # a slice of a longer trajectory passes the full trajectory's scale (same tolerance)
+        scale = coincidence_scale(K, L)
     ok = rn > COINCIDENT_TOL * scale
     u = np.zeros_like(r)
     u[ok] = r[ok] / rn[ok, None]
@@ -79,6 +80,10 @@ def component_values(K, L):
     out[1:-1, 2] = np.where(ok, -cross_k, np.nan)
     out[1:-1, 3] = np.where(ok, cross_l, np.nan)
     return out
+
+
+def coincidence_scale(K, L):
+    return max(1.0, float(np.nanmax(np.abs(np.r_[np.ravel(K), np.ravel(L)]))))
 
 
 @dataclass
