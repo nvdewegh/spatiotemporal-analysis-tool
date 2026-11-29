@@ -10,6 +10,8 @@ SAMTool is a Streamlit web application for exploring and analysing spatiotempora
 - **Outlier Detection**
 - **Heat Maps**
 
+A second area, **Modelling** (sidebar: *Area → Modelling*), generates patterns and movement data from explicit rules. It needs no uploaded file. See section 3 below.
+
 This repository always contains the most recent version of the code – the same version that runs online at **https://samtool.streamlit.app**. If you only want to try the tool, that link is enough: no installation needed.
 
 Please do not change this repository directly: send suggestions or problems to the author. You are welcome to experiment with your own copy (download or fork).
@@ -59,7 +61,34 @@ A sixth column is optional: either a configuration name or an events column.
 
 **Court type** (sidebar): choose *No selection* for data without a pitch (such as micro-traffic), or *Tennis* / *Football* to draw that court in the plots.
 
-## 3. Where things are in the code
+## 3. Modelling
+
+Choose **Area → Modelling** at the top of the sidebar. Three interactive models are available:
+
+- **Cellular automata**: Conway's Game of Life (B3/S23, synchronous updates), with presets (*Course example: 3 × 5 blinker*, empty grid, block, blinker, glider, Gosper glider gun, seeded random state) and experiments with the six CA components (grid size, boundary, neighbourhood, birth/survival rule, update sequence).
+- **Agent-based modelling → Ant foraging**: ants search, collect food, return to the nest and leave pheromone trails.
+- **Agent-based modelling → Pedestrian corridor**: two groups walk in opposite directions in a corridor.
+
+Every model has **Initialise** (start a run from the settings shown), **Run / Pause**, **Step**, **Reset** (back to the exact initial state) and **Run N**. If you change a setting, the view keeps showing the old run, with a warning, until you press **Initialise**. Playback speed changes only the display, never the simulated result. *Save or load settings* exports or imports the settings as JSON (with model identifier and schema version).
+
+**Units.** Simulated data are in **cells** and **ticks**, not metres or seconds.
+
+**Exports** (under *Export and use for analysis* for the agent models):
+
+| File | Content |
+|---|---|
+| Trajectories (CSV) | `config,tst,obj,x,y`: config = run or replicate, tst = tick (from 0), obj = agent ID, x/y = cell centre (column + 0.5, row + 0.5; y upwards) |
+| Metrics per tick (CSV) | e.g. food delivered, exits, mean forward progress, fraction waiting |
+| Settings and metadata (JSON) | model, version, seed, all settings, coordinate convention, sampling interval, `simulated_data: true` |
+| Run manifest (JSON) | seeds and settings of each replicate in a batch |
+
+The Game of Life exports grid states (`generation,row,col` of the live cells), metrics and metadata. Its live cells are not moving objects, so it has no trajectory export.
+
+**Analysing a simulation.** *Use this run for analysis* (or *Use replicate batch for analysis*) makes the simulated data the active dataset and switches to the Analysis area. The sidebar then shows that the data are simulated. Your uploaded dataset is kept, and **Return to observed data** restores it. Results computed for the other dataset are cleared when you switch. Use a **replicate batch** (several configurations) for methods that compare configurations, such as Clustering or PDP. For forward PDP, tick *Same initial population* so that every configuration contains the same agent IDs. For pedestrians, keep *complete support*: walkers who enter late or leave early are removed, not padded with invented positions.
+
+More background for teachers: `MODELLING_TEACHER_GUIDE.md`.
+
+## 4. Where things are in the code
 
 ```
 streamlit_deploy/
@@ -71,12 +100,17 @@ streamlit_deploy/
 │   ├── association_rules.py     association rules
 │   ├── sequence_analysis.py     sequence analysis
 │   ├── pdp_analysis.py          PDP analysis
-│   └── outlier_detection.py     outlier detection
+│   ├── outlier_detection.py     outlier detection
+│   ├── modelling_ca.py          cellular automata engine (Game of Life)
+│   ├── modelling_ants.py        ant foraging engine
+│   ├── modelling_pedestrians.py pedestrian corridor engine
+│   ├── modelling_io.py          model settings, exports, hand-off to the loader
+│   └── modelling_ui.py          Modelling area (Streamlit interface)
 └── tests/                       tests (run from streamlit_deploy/: python -m pytest tests)
 requirements.txt                 Python packages needed
 ```
 
-## 4. Making changes
+## 5. Making changes
 
 1. Edit the relevant file (see above).
 2. With the app running, Streamlit notices the change. Click **Rerun** in the browser (or press **R**) to see the result.
@@ -84,7 +118,7 @@ requirements.txt                 Python packages needed
 
 The files in the top-level folder (`association_rules_functions.py`, `insert_association_rules.py`, …), `PDP/` and `STPrisms/` are older helper scripts. The app does not use them.
 
-## 5. Common problems
+## 6. Common problems
 
 - **`command not found: streamlit`** – the virtual environment is not active. Run the `source .venv/bin/activate` line first.
 - **`ModuleNotFoundError`** – run `pip install -r requirements.txt` again inside the active environment.
