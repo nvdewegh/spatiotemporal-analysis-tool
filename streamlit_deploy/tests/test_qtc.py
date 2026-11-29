@@ -1,4 +1,5 @@
 """QTC engine (modules/qtc.py): discrete, centred B21 and C21 observations, symbolisation and validation."""
+import io
 import numpy as np
 import pandas as pd
 import pytest
@@ -197,3 +198,164 @@ def test_prepare_pair_rejects(rows, message):
 
 def test_prepare_pair_same_object():
     assert qtc.prepare_pair(frame(pair_rows([0, 1, 2])), 'c1', 1, 1)[3]
+
+
+# ================================================================ step 2: all pairs, matrices, events, targets
+import dataclasses
+import json
+
+
+def preset_frame():
+    df = qtc.overtaking_preset()
+    df['config_source'] = df['config'].astype(str)
+    return df
+
+
+def three_objects(gap_obj=None):
+    rows = []
+    for t in range(8):
+        rows += [('c', 3, t, 10.0 - t, 0.0), ('c', 1, t, 0.0, 0.0), ('c', 2, t, 5.0, 3.0)]
+    df = frame(rows)
+    if gap_obj is not None:
+        df = df[~((df.obj == gap_obj) & (df.tst == 4))]
+    return df
+
+
+def test_ordered_pairs_and_stable_identity():
+    assert qtc.object_order([10, 2, 1]) == [1, 2, 10]               # numeric, not '10' < '2'
+    assert qtc.object_order(['b', 'a']) == ['a', 'b']
+    assert qtc.ordered_pairs([3, 1, 2]) == [(1, 2), (1, 3), (2, 3)]
+
+
+def test_analyse_all_pairs_and_matrix_reversal():
+    a = qtc.analyse(three_objects(), ['c'], [1, 2, 3], 'C21')[0]
+    assert [(p.k, p.l) for p in a.pairs] == [(1, 2), (1, 3), (2, 3)]
+    m = a.matrix_at(3.0)
+    assert m.loc['1', '3'] == '(0, -, 0, 0)'                       # object 3 approaches object 1
+    assert m.loc['3', '1'] == qtc.reverse_tuple('(0, -, 0, 0)', 'C21') == '(-, 0, 0, 0)'
+    assert m.loc['2', '2'] == '·'
+    direct = qtc.compute(three_objects().query('obj == 3').sort_values('tst')[['x', 'y']].to_numpy(),
+                         three_objects().query('obj == 1').sort_values('tst')[['x', 'y']].to_numpy(), 'C21')
+    assert direct.tuples[2] == m.loc['3', '1']                      # computing (3, 1) directly agrees
+
+
+def test_endpoints_are_undefined_not_neutral():
+    a = qtc.analyse(three_objects(), ['c'], [1, 2], 'B21')[0]       # 1 and 2 are both stationary: all 0
+    assert a.pair(1, 2).at(0.0)[:2] == (None, 'endpoint')
+    assert a.pair(1, 2).at(1.0)[:2] == ('(0, 0)', 'defined')
+    assert a.matrix_at(0.0).loc['1', '2'] == qtc.UNDEFINED
+    assert a.valid_timestamps() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+
+
+def test_invalid_pair_is_undefined_and_others_still_computed():
+    a = qtc.analyse(three_objects(gap_obj=3), ['c'], [1, 2, 3], 'B21')[0]
+    assert a.pair(1, 3).result is None and a.pair(1, 3).errors
+    assert a.pair(1, 2).result is not None
+    assert a.matrix_at(2.0).loc['1', '3'] == qtc.UNDEFINED
+    assert a.pair(1, 3).at(2.0)[1] == 'invalid pair'
+
+
+def test_numerical_to_display_consistency():
+    rng = np.random.default_rng(11)
+    rows = [('c', o, t, *rng.normal(size=2) * 3 + o) for o in (1, 2, 3) for t in range(10)]
+    a = qtc.analyse(frame(rows), ['c'], [1, 2, 3], 'C21', 0.3, 0.2)[0]
+    lt = a.long_table()
+    for _, r in lt[lt.status == 'defined'].iterrows():
+        syms = [qtc.symbol(r[c], 0.3 if c in 'AB' else 0.2) for c in 'ABDE']
+        assert [r[f'q{c}'] for c in 'ABDE'] == syms
+        assert r['tuple'] == qtc.tuple_text(syms)
+    seq = a.matrix_sequence()
+    for _, r in seq.iterrows():
+        for p in a.pairs:
+            assert r[p.label] == (p.at(r['tst'])[0] or qtc.UNDEFINED)
+
+
+def test_event_compression_preset():
+    a = qtc.analyse(preset_frame(), ['1'], [1, 2], 'C21')[0]
+    ev = a.events()
+    assert list(ev['1–2']) == ['(-, +, -, +)', '(0, 0, -, +)', '(+, -, -, +)']
+    assert list(ev.start_tst) == [1, 8, 9] and list(ev.end_tst) == [7, 8, 11]
+    assert list(ev.n_observations) == [7, 1, 3] and list(ev.sampled_span) == [6, 0, 2]
+    assert ev.n_observations.sum() == len(a.valid_timestamps())     # support is retained exactly
+    assert list(ev.next_start_tst[:2]) == [8, 9] and pd.isna(ev.next_start_tst.iloc[-1])
+
+
+def test_events_with_undefined_entries():
+    # k reaches l at tst 3 and passes: tst 3 has no defined tuple, so it belongs to no event
+    K = line((0, 0), (1, 0), 7)
+    L = line((3, 0), (0, 0), 7)
+    rows = [('c', 1, t, *K[t]) for t in range(7)] + [('c', 2, t, *L[t]) for t in range(7)]
+    ev = qtc.analyse(frame(rows), ['c'], [1, 2], 'C21')[0].events()
+    assert list(ev.start_tst) == [1, 4] and list(ev.end_tst) == [2, 5] and list(ev.next_start_tst[:1]) == [4]
+    # with a third object the matrix at tst 3 is valid but contains 'undefined': its own event
+    rows += [('c', 3, t, 0.0, 9.0) for t in range(7)]
+    a = qtc.analyse(frame(rows), ['c'], [1, 2, 3], 'C21')[0]
+    ev = a.events()
+    mid = ev[ev.start_tst == 3].iloc[0]
+    assert mid['1–2'] == qtc.UNDEFINED and mid.n_observations == 1
+    assert a.matrix_at(3.0).loc['1', '2'] == qtc.UNDEFINED and a.matrix_at(3.0).loc['1', '3'] != qtc.UNDEFINED
+
+
+def test_workload_limits():
+    rows = [('c', o, t, float(o), float(t)) for o in range(qtc.MAX_OBJECTS_PER_CONFIG + 1) for t in range(3)]
+    with pytest.raises(qtc.WorkloadError, match='objects per configuration'):
+        qtc.analyse(frame(rows), ['c'], list(range(20)))
+    with pytest.raises(qtc.WorkloadError, match='configurations'):
+        qtc.analyse(frame(rows), [f'x{i}' for i in range(qtc.MAX_CONFIGS + 1)], [0, 1])
+
+
+def test_exports_carry_metadata():
+    df = preset_frame()
+    analyses = qtc.analyse(df, ['1'], [1, 2], 'C21', 0.1, 0.05)
+    meta = qtc.export_metadata('C21', 0.1, 0.05, 'm', 's', {'source': 'example', 'dataset_fingerprint': 'abc'})
+    obs = pd.read_csv(io.StringIO(qtc.observations_csv(analyses, meta)))
+    for col in ('variant', 'formula_version', 'eps_distance_AB', 'eps_side_DE', 'coordinate_unit', 'time_unit',
+                'pair_ordering', 'dataset', 'dataset_fingerprint', 'tst', 'k', 'l', 'status'):
+        assert col in obs.columns, col
+    assert set(obs.variant) == {'C21'} and set(obs.coordinate_unit) == {'m'}
+    assert set(obs.formula_version) == {qtc.FORMULA_VERSION}
+    assert obs.loc[obs.status == 'endpoint', 'tuple'].isna().all()   # undefined stays empty, never '0'
+    ev = pd.read_csv(io.StringIO(qtc.events_csv(analyses, meta)))
+    assert list(ev.tuple) == ['(-, +, -, +)', '(0, 0, -, +)', '(+, -, -, +)'] and 'sampled_span' in ev
+    j = json.loads(qtc.analysis_json(analyses, meta))
+    assert j['variant'] == 'C21' and j['thresholds']['eps_side_DE'] == 0.05 and j['time_unit'] == 's'
+    assert j['pair_ordering'] == qtc.PAIR_ORDERING and j['provenance']['source'] == 'example'
+    assert j['configurations'][0]['timestamps'][0] == 0 and len(j['configurations'][0]['events']) == 3
+    b21 = qtc.export_metadata('B21', 0.1, 0.05, 'unknown', 'unknown', {})
+    assert b21['thresholds']['eps_side_DE'] is None and b21['coordinate_unit'] == 'unknown'
+
+
+def test_target_record_is_immutable_and_complete():
+    df = preset_frame()
+    a = qtc.analyse(df, ['1'], [1, 2], 'C21', 0.0, 0.0)[0]
+    t = qtc.make_target(a, df, 0.0, 0.0, 'm', 's', 'fp123', 'example')
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        t.variant = 'B21'
+    assert t.objects == ('1', '2') and t.pairs == (('1', '2'),)
+    assert len(t.observations) == 2 and len(t.observations[0]) == 13 and t.observations[0][3] == (3.0, 3.0, 1.0)
+    assert t.timestamps == tuple(float(i) for i in range(13)) and t.sampling_step == 1.0
+    assert t.support[0] == tuple(float(i) for i in range(1, 12))
+    assert t.tuples[0][0] == (0.0, None) and t.tuples[0][8] == (8.0, '(0, 0, -, +)')
+    assert (t.dataset_fingerprint, t.coordinate_unit, t.time_unit) == ('fp123', 'm', 's')
+    assert t.formula_version == qtc.FORMULA_VERSION and t.mode == qtc.CALCULATION_MODE
+    hash(t)                                                          # only hashable (immutable) parts
+    assert json.loads(t.to_json())['eps_side'] == 0.0
+    t2 = qtc.make_target(qtc.analyse(df, ['1'], [1, 2], 'C21', 0.5, 0.0)[0], df, 0.5, 0.0, 'm', 's', 'fp123', 'x')
+    assert t2.signature != t.signature
+
+
+def test_explanations_match_symbols():
+    assert 'towards' in qtc.explain_component('A', -0.4, '-', 1, 2, 0.1, 'm')
+    assert 'away from' in qtc.explain_component('B', 0.4, '+', 1, 2, 0.1, 'm')
+    assert 'keeps its distance' in qtc.explain_component('A', 0.05, '0', 1, 2, 0.1, 'm')
+    assert 'left' in qtc.explain_component('D', -1, '-', 1, 2, 0, 'm')
+    assert 'right' in qtc.explain_component('E', 1, '+', 1, 2, 0, 'm')
+    assert 'not the neutral 0' in qtc.explain_component('A', None, None, 1, 2, 0, 'm')
+    assert 'unit unknown' in qtc.explain_component('A', -1, '-', 1, 2, 0, 'unknown')
+
+
+def test_overtaking_preset_is_explicit():
+    df = qtc.overtaking_preset()
+    assert list(df.columns) == ['config', 'tst', 'obj', 'x', 'y'] and set(df.obj) == {1, 2}
+    assert np.allclose(np.diff(sorted(df.tst.unique())), qtc.OVERTAKING_META['sampling_interval'])
+    assert qtc.OVERTAKING_META['coordinate_unit'] == 'm' and qtc.OVERTAKING_META['time_unit'] == 's'
