@@ -19,6 +19,7 @@ import streamlit as st
 from modules import modelling_ca as ca, modelling_ants as ants, modelling_pedestrians as ped, modelling_io as mio
 
 AREA_CA, AREA_ABM = 'Cellular automata', 'Agent-based modelling'
+AREA_INV = 'Inverse PDP'
 ABM_ANTS, ABM_PED = 'Ant foraging', 'Pedestrian corridor'
 ALIVE, DEAD, GRID_LINE = '#1f2937', '#eef2f7', '#c3ccd8'
 BLUE, ORANGE, RED, GREY = '#2563eb', '#ea580c', '#dc2626', '#6b7280'
@@ -214,7 +215,11 @@ def render(use_for_analysis):
     st.caption('Acquisition → analysis → modelling. A simulation generates outcomes from explicit assumptions; '
                'a pattern it produces is evidence about the implemented model, not proof that the same mechanism '
                'explains a real population.')
-    family = st.radio('Model family', [AREA_CA, AREA_ABM], horizontal=True, key='mdl_family')
+    family = st.radio('Model family', [AREA_CA, AREA_ABM, AREA_INV], horizontal=True, key='mdl_family')
+    if family == AREA_INV:
+        from modules import pdp_inverse_ui
+        pdp_inverse_ui.render(use_for_analysis)
+        return
     if family == AREA_CA:
         render_ca()
     else:

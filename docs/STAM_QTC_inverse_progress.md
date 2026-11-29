@@ -6,7 +6,8 @@
 |---|---|---|
 | 1 | Tested QTC engine (B21, C21) and a basic QTC analysis view | Done, 29 November 2026 (local, not pushed or deployed) |
 | 2 | Complete QTC analysis interface: all pairs, cursor and playback, matrices, events, exports, target record, overtaking example | Done, 29 November 2026 (local, not pushed or deployed) |
-| 3 and later | As set out in the implementation review | Not started |
+| 3 | Inverse PDP by local movement and step halving (Modelling area) | Done, 29 November 2026 (local, not pushed or deployed) |
+| 4 and later | As set out in the implementation review | Not started |
 
 ## Source provenance
 
@@ -220,10 +221,149 @@ PYTHONPATH=. python -m pytest tests/test_qtc.py tests/test_qtc_app.py
 - The target stores one configuration. Inverse QTC (step 3 and later) will consume it.
 - B22, C21 with C, and C22 are still not implemented.
 
+## Step 3: inverse PDP by local movement and step halving
+
+**Sources consulted:**
+- the step-3 brief (the seven-step algorithm);
+- PDP syllabus AY2627, Chapter 12, in `03Theory/AJ2627/.PDP_authoring_v01/syllabus.md`, sections 12.1–12.9:
+  - 12.3 gives the worked example;
+  - 12.4 the heuristic;
+  - 12.5 warns against assuming the feasible region is a box or that halving always succeeds;
+  - 12.7 covers rigid blocks.
+
+**Not consulted:**
+- the review document, which is still not in the workspace;
+- the modelling slides 20–37. `05Handouts/AJ2627/AY2627_modelling_(3_1_to_3_3)_notes_review_NVdW_v02.pptx` exists but was not opened in this step.
+
+**Where:** Modelling → **Inverse PDP**. The engine is `modules/pdp_inverse.py` (no Streamlit); the view is `modules/pdp_inverse_ui.py`.
+
+### Target (frozen)
+
+`PDPTarget` is a frozen, hashable dataclass. It stores:
+- the source, dataset fingerprint and configuration;
+- the object order;
+- the exact timestamps, i.e. the temporal support;
+- the observations as (obj, tst, x, y), in labelled order (tst, then object);
+- the window length and variant;
+- the Buffer (x, y) and Rough (x, y) values;
+- the fixed external points (name, x, y);
+- the reference system;
+- the coordinate and time units;
+- the target x and y matrices of every window, and the row labels of every window;
+- the formula version `pdp-inverse-local-halving-v1`.
+
+A target can come from three places:
+- **Course example 12.3:** A, B, C at one timestamp, window 1, only B moves.
+- **Overtaking:** the QTC preset, window 3.
+- **Landmark and buffers:** two objects, 4 timestamps, one fixed external landmark, Buffer + Rough (buffer 0.5 in x and y, rough 0.2), window 2.
+- **An existing PDP result:** the settings of the last completed PDP analysis (configuration, objects, time window, window length, buffer, rough and external points), for one chosen configuration and variant. It is refused if that analysis was computed on other data.
+
+Validation rules:
+- every object must be observed exactly once at every timestamp;
+- coordinates must be finite;
+- the window length must be between 1 and the number of timestamps;
+- limits: 120 observations, and 80 rows per window matrix.
+
+Nothing is interpolated.
+
+### Supported combinations
+
+- **Supported:** G2 (x, y) with the Fundamental, Buffer, Rough and Buffer + Rough variants, with or without external points.
+- **Disabled, with an explanation shown:** R2, R4 and C4. Their descriptors are projections onto reference flows; recomputing them for moved points, and the external descriptor values, has not been verified through the forward pipeline for inverse search.
+
+### Algorithm (`InverseRun`)
+
+1. Start from the last valid configuration. Initially this is the original observations, and their reproduction of the target is checked on Initialise.
+2. Select one observation or a rigid block. Selections and proposals are seeded random, or manual for Step. A rigid block is `block_length` consecutive observations of one movable object.
+3. Propose a displacement. A random proposal has a uniform direction and length = the proposal size.
+4. Recompute the complete forward representation:
+   - external points are added and stay fixed;
+   - buffer subpoints are regenerated from the moved observations, using `apply_buffer_to_trajectories`, which also buffers external points as the pipeline does;
+   - every window and both descriptors are recomputed with `sort_points` and `compute_inequality_matrix`.
+5. Accept only if every cell of every target matrix matches. Each acceptance is confirmed by SAMTool's forward evaluator, `_compute_pdp_distance_matrix_uncached`: the distance between the original and the candidate must be 0. A disagreement raises an error rather than accepting.
+6. Otherwise halve the *original* displacement in the same direction, d₀/2ʰ for h = 0 … budget, and retry. Attempts outside the bounds are halved too.
+7. On exhaustion, keep the previous valid configuration and record the failed move with all its attempts. The last rejected candidate is kept for display.
+
+Cases handled explicitly, with no box assumption and no guarantee that halving succeeds:
+- **Exact ties:** with zero Rough, an `=` cell between a selected point (including its buffer subpoints) and a point outside the selection forbids any movement along that descriptor.
+  - That component of the proposal is set to 0, with a note naming the tie.
+  - If every component is fixed, the move is *blocked* without evaluation.
+  - Rigid moves of all tied points together keep the tie.
+  - With Rough > 0, an `=` cell is a tolerance band, not a tie.
+- **Unchanged outputs:** if a halved displacement no longer changes any coordinate (floating point), the move stops as "failed: halving no longer changes the coordinates".
+- **Counts:** the record separates moves, accepted moves, failed moves, attempts and distinct configurations, as the syllabus 12.4 recommends.
+
+### Interface
+
+The view offers:
+- the target source and **Freeze target**;
+- the move type (single observation or rigid block, with block length);
+- movable objects, seed, bounds, proposal size and halving budget;
+- the proposal type (random seeded, or manual observation or block with dx, dy);
+- **Initialise**, **Step**, **Run N** and **Reset**;
+- metrics;
+- the original (dashed) and generated (solid) trajectories, with bounds, fixed landmarks and the last rejected candidate;
+- the target matrices next to the current configuration or the last rejected candidate, per window and descriptor, with the differing cells;
+- the proposal and halving history, one row per attempt.
+
+**Stale settings:** changing any search setting, or freezing another target, shows **Settings changed**. Step, Run, Reset, the exports and the hand-off are then disabled until Initialise. Freezing a target removes the previous run.
+
+**Exports and hand-off:**
+- *Generated trajectories (CSV)*: `config,tst,obj,x,y`. Config 0 = the original observations; configs 1..k = the distinct accepted configurations, in order. The original units are kept.
+- *Provenance and settings (JSON)*: the target specification and signature, the search settings, the counts, the units and the source.
+- *Use for analysis*: reuses the simulated-dataset hand-off. The uploaded dataset is kept and restored with **Return to observed data**, and the banners say "generated by inverse PDP".
+
+### Deterministic teaching example (syllabus 12.3)
+
+Modelling → Inverse PDP → Preset *Course example 12.3* → **Freeze target** → **Initialise** → **Step**. The manual proposal (5, 0) for observation 2@0 is preset.
+
+| Halving | Displacement | Candidate B | Outcome |
+|---|---|---|---|
+| 0 | (5, 0) | (6, 1) | 2 x-cells differ from the target (B would exceed C) |
+| 1 | (2.5, 0) | (3.5, 1) | all target matrices match, confirmed by the forward evaluator |
+
+A and C stay at (0, 0) and (4, 3). *Compare with: Last rejected candidate* shows the 2 differing x-cells of (6, 1).
+
+### Tests
+
+- **`tests/test_pdp_inverse.py`: 26 tests.** They cover:
+  - round trip for every preset;
+  - agreement with the forward evaluator on random candidates: same accept/reject decision, and the distance equals the summed code differences;
+  - target immutability and completeness;
+  - the course example;
+  - exhausted searches;
+  - out-of-bounds halving;
+  - unchanged output;
+  - exact ties: a component fixed, a blocked move, tied points moved together, and Rough not counted as a tie;
+  - rigid blocks: translation, the corresponding single-point move rejected, seeded determinism and reset;
+  - buffers: a margin rejecting a move the Fundamental variant accepts, and subpoints regenerated;
+  - fixed landmarks constraining and never moving;
+  - unsupported systems;
+  - target and settings validation;
+  - exports;
+  - settings identity.
+- **`tests/test_pdp_inverse_app.py`: 5 AppTest tests.** They cover:
+  - the course example through the interface, including Reset;
+  - Run N, and stale settings with disabled buttons, then reinitialising, then a new target clearing the run;
+  - a target from a PDP result (Buffer, external point) and the R2 refusal;
+  - a PDP result from other data being refused;
+  - the hand-off keeping and restoring the observed data.
+- **Interactive check:** headless Chrome, driven over the DevTools protocol. Modelling → Inverse PDP → Freeze → Initialise → Step showed "accepted after 1 halving" with no exceptions. The screenshot was inspected: trajectories, matrices with 0 differing cells, and the two-row history.
+
+### Known limitations
+
+- Only G2 is supported. R2, R4 and C4 are disabled until their projection step is verified for inverse search.
+- A target holds one configuration and one variant at a time.
+- Random proposals have a fixed length. Halving only shortens the move in the same direction; it never changes the direction. The search is local and not a uniform sample of the solution space. Hit-and-Run is not implemented.
+- Exact ties are detected from the target matrices. A tie involving a buffered external point is handled like any other point outside the selection.
+- Each evaluation rebuilds the pipeline's data frames. Run N is limited to 200 moves and the budget to 30 halvings.
+- Motion plausibility (speed, continuity, collisions) is not checked; only the bounds are.
+
 ## Remaining steps
 
 The detailed plan is in the implementation review. Open points that this step makes visible:
 
 1. Reconcile the review's "Discrete, centred observations" formulas with this source port.
 2. Add further variants: B22 and C21 with C (speed), and possibly C22.
-3. Inverse QTC: given a target tuple sequence, explore which trajectories realise it. The prototype provides `seqOK`, `search` and `walk`.
+3. Inverse QTC: given a target tuple sequence (the step 2 `QTCTarget`), explore which trajectories realise it. The prototype provides `seqOK`, `search` and `walk`.
+4. Inverse PDP: verify R2, R4 and C4 for inverse search; Hit-and-Run sampling (not implemented in step 3).
