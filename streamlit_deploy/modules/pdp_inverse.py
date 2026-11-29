@@ -305,6 +305,26 @@ PRESETS = {
         'external': (), 'unit': 'm', 'time_unit': 's', 'movable': (1, 2), 'bounds': (-2.0, 14.0, -3.0, 4.0),
         'step': 1.0, 'manual': None,
     },
+    'overtaking_full': {
+        'label': 'Overtaking, full episode (classroom example; both methods)',
+        'description': ('The saved QTC overtaking example (object 1 overtakes object 2; 13 observations, 1 s apart, '
+                        'metres) as a PDP target over the whole episode: window 13, Fundamental, G2. Supported by the '
+                        'course heuristic and by Hit-and-Run. Manual proposal: move 1@2 by (1.5, 0): (3.5, 1) passes '
+                        '1@3 in x and is rejected; the halved step (0.75, 0) gives (2.75, 1), which is accepted.'),
+        'rows': None, 'window': 13, 'variant': 'fundamental', 'buffer': (0.0, 0.0), 'rough': (0.0, 0.0),
+        'external': (), 'unit': 'm', 'time_unit': 's', 'movable': (1, 2), 'bounds': (-2.0, 14.0, -3.0, 4.0),
+        'step': 1.5, 'manual': (1, 2, 1.5, 0.0),
+    },
+    'full_episode_rough': {
+        'label': 'Two walkers, full episode, Rough (both methods)',
+        'description': ('Two objects over 4 timestamps (1 s apart, metres), one window covering the whole episode '
+                        '(window 4), Rough 0.3 m in x and y, G2. Supported by the course heuristic and by '
+                        'Hit-and-Run, so the two methods can be compared on the same target.'),
+        'rows': [(1, t, 1, 0.8 * t, 0.5 + 0.6 * t) for t in range(4)] + [(1, t, 2, 3.0 - 0.4 * t, 2.5 - 0.2 * t) for t in range(4)],
+        'window': 4, 'variant': 'rough', 'buffer': (0.0, 0.0), 'rough': (0.3, 0.3), 'external': (),
+        'unit': 'm', 'time_unit': 's', 'movable': (1, 2), 'bounds': (-1.0, 4.0, -1.0, 4.0), 'step': 0.5,
+        'manual': None,
+    },
     'landmark_buffer': {
         'label': 'Two walkers, a fixed landmark and buffers (window 2)',
         'description': ('Two objects over 4 timestamps with one fixed external landmark at (2, 2), Buffer + Rough '

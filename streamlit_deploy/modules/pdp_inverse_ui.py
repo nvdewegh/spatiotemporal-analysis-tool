@@ -9,8 +9,11 @@ from plotly.subplots import make_subplots
 
 from modules import pdp_analysis as pdp
 from modules import pdp_inverse as inv
+from modules import pdp_hitandrun as hr
 
-TARGET_KEY, STATE_KEY = 'inv_target', 'inv_state'
+TARGET_KEY, STATE_KEY, HR_KEY = 'inv_target', 'inv_state', 'inv_hr'
+METHOD_COURSE = 'Course heuristic: local movement and step halving (default)'
+METHOD_HR = 'Hit-and-Run (adapted from pdp-lib; separate method)'
 SRC_PRESET, SRC_PDP = 'Preset', 'Existing PDP result'
 MODE_LABELS = {'point': 'Single observation', 'block': 'Rigid block (consecutive observations of one object)'}
 COLOURS = ['#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e', '#8c564b', '#e377c2', '#17becf']
@@ -70,6 +73,7 @@ def freeze_target():
     """Button callback: freeze the target from the chosen source; clears any earlier run."""
     s = st.session_state
     s.pop(STATE_KEY, None)
+    s.pop(HR_KEY, None)
     s.pop('inv_message', None)
     if s.get('inv_source', SRC_PRESET) == SRC_PRESET:
         key = s.get('inv_preset', 'course_12_3')
@@ -261,8 +265,10 @@ def render(use_for_analysis):
         '(course Chapter 12). Starting from the original observations, one observation or a rigid block is '
         'moved; the complete forward PDP representation is recomputed (external points fixed, buffer subpoints '
         'regenerated from the moved observations) and the move is accepted only if every target matrix matches. '
-        'Otherwise the original displacement is halved in the same direction, within a finite budget. A result '
-        'is one compatible configuration, not the original and not a uniform sample of all solutions.')
+        'Otherwise the original displacement is halved in the same direction, within a finite budget (the course '
+        'heuristic, the default). *Hit-and-Run* is a separate method for supported targets. Every result is a '
+        'compatible configuration, not the original and not a uniform sample of all solutions; PDP validity alone '
+        'says nothing about realistic speed or smoothness.')
     with st.expander('Target', expanded=TARGET_KEY not in s):
         _source_panel()
     target = s.get(TARGET_KEY)
@@ -270,6 +276,12 @@ def render(use_for_analysis):
         st.info('Choose a target source and press **Freeze target**.')
         return
     _target_summary(target)
+    method = st.radio('Method', [METHOD_COURSE, METHOD_HR], key='inv_method',
+                      help='The course heuristic is the default teaching method. Hit-and-Run is a separately '
+                           'labelled sampler adapted from pdp-lib, for supported targets only.')
+    if method == METHOD_HR:
+        _render_hit_and_run(target, use_for_analysis)
+        return
     settings = _settings_panel(target)
     rows, disp = _manual_panel(target, settings)
     errors = settings.validate(target)
@@ -361,3 +373,99 @@ def _show(run, use_for_analysis, stale):
     st.caption('CSV: config,tst,obj,x,y (config 0 = original observations, 1..k = distinct accepted configurations in '
                f'order), coordinates in {_unit(t.coordinate_unit)}, tst in {_unit(t.time_unit, "time units")}. External points stay fixed and are '
                'listed in the JSON.')
+
+
+# ---------------------------------------------------------------- Hit-and-Run (separate method)
+def _hr_settings(t):
+    s = st.session_state
+    ok, reason = hr.supported(t)
+    if not ok:
+        st.error('Hit-and-Run is disabled for this target. ' + reason)
+        st.caption('Supported: G2 (x, y), Fundamental or Rough, one window covering the whole episode, no buffers; '
+                   'external points act as fixed anchors. Use the course heuristic for the other targets.')
+        return None
+    c = st.columns(5)
+    seed = c[0].number_input('Seed', 0, 10**9, step=1, key='hr_seed', **_default('hr_seed', 1))
+    n = c[1].number_input('Samples', 1, hr.MAX_SAMPLES, step=1, key='hr_n', **_default('hr_n', 10))
+    burn = c[2].number_input('Burn-in steps', 0, hr.MAX_STEPS, step=100, key='hr_burn', **_default('hr_burn', 500))
+    thin = c[3].number_input('Thinning', 1, 1000, step=1, key='hr_thin', **_default('hr_thin', 10))
+    margin = c[4].number_input('Strictness margin', min_value=1e-12, format='%.1e', key='hr_margin',
+                               **_default('hr_margin', 1e-6),
+                               help='Strict relations (< and >) are sampled with a difference of at least Rough + '
+                                    'margin, away from the tie boundary. Recorded in the export.')
+    b = st.columns(4)
+    bounds = tuple(float(b[i].number_input(lbl, step=0.5, format='%.3f', key=k)) for i, (lbl, k) in
+                   enumerate((('x min', 'inv_xmin'), ('x max', 'inv_xmax'), ('y min', 'inv_ymin'), ('y max', 'inv_ymax'))))
+    a = st.columns([3, 1])
+    default_anchor = [o for o in t.objects if o not in (s.get('inv_movable') or t.objects)]
+    anchored = a[0].multiselect('Anchored objects (all observations fixed)', list(t.objects), key='hr_anchor',
+                                **({} if 'hr_anchor' in s else {'default': default_anchor}))
+    ends = a[1].checkbox('Fix endpoints', key='hr_ends', help='First and last observation of every object.')
+    return hr.HRSettings(seed=int(seed), n_samples=int(n), burn_in=int(burn), thin=int(thin), margin=float(margin),
+                         bounds=bounds, anchored_objects=tuple(anchored), fix_endpoints=bool(ends))
+
+
+def _render_hit_and_run(t, use_for_analysis):
+    s = st.session_state
+    st.caption('Hit-and-Run samples the convex set of x values and the convex set of y values that reproduce the '
+               'target (G2 descriptors are independent), after removing every coordinate difference the constraints '
+               'force to be constant. Each combined candidate is accepted only if SAMTool\'s forward PDP reproduces '
+               'every target matrix. Samples are successive states of one Markov chain after burn-in and thinning: '
+               'they are not claimed to be independent or fully mixed.')
+    settings = _hr_settings(t)
+    if settings is None:
+        return
+    errors = settings.validate(t)
+    for e in errors:
+        st.error(e)
+    if st.button('Sample', key='hr_sample', type='primary', disabled=bool(errors)):
+        s[HR_KEY] = {'result': hr.run(t, settings), 'settings': settings, 'target_signature': t.signature}
+    res = s.get(HR_KEY)
+    if res is None:
+        st.info('Press **Sample**.')
+        return
+    stale = res['settings'] != settings or res['target_signature'] != t.signature
+    if stale:
+        st.warning('**Settings changed.** These samples used earlier settings; press **Sample** again. Exports and '
+                   'the hand-off are disabled until then.')
+    r = res['result']
+    if r['status'] != 'ok':
+        st.error(r['message'])
+        return
+    c = r['counts']
+    m = st.columns(4)
+    m[0].metric('Requested', c['requested'])
+    m[1].metric('Distinct samples', c['distinct'])
+    m[2].metric('Duplicates (not counted)', c['duplicates'])
+    m[3].metric('Rejected by forward PDP', c['rejected_by_forward_pdp'])
+    (st.success if c['distinct'] else st.warning)(r['message'])
+    rep = pd.DataFrame(r['reports']).T
+    rep.index.name = 'descriptor'
+    st.markdown('**Sampled region per descriptor**')
+    st.dataframe(rep, width='stretch')
+    st.caption('implied_fixed: coordinates the constraints fix although they are not anchored; '
+               'implied_ties_removed: coordinates tied to another one (constant difference), removed before sampling; '
+               'free_dimensions: dimension actually sampled.')
+    samples = r['samples']
+    if samples:
+        opts = [f'{i}' for i in range(1, len(samples) + 1)]
+        if s.get('hr_show') not in opts:
+            s.pop('hr_show', None)
+        k = int(st.selectbox('Show sample', opts, key='hr_show'))
+        fake = type('R', (), {})()
+        fake.target, fake.xy, fake.last_candidate = t, samples[k - 1], None
+        fake.settings = type('S', (), {'bounds': settings.bounds})()
+        st.plotly_chart(_trajectory_figure(fake), width='stretch', key='hr_traj')
+    st.markdown('**Samples**')
+    st.dataframe(pd.DataFrame(r['records']), hide_index=True, width='stretch')
+    meta = hr.metadata(t, settings, r, {'source': t.source, 'dataset': s.get('filename')})
+    csv = hr.trajectories(t, samples).to_csv(index=False)
+    e = st.columns(3)
+    e[0].download_button('Samples (CSV)', csv, file_name='pdp_hit_and_run_samples.csv', mime='text/csv',
+                         key='hr_dl_csv', disabled=stale)
+    e[1].download_button('Provenance and settings (JSON)', json.dumps(meta, indent=2),
+                         file_name='pdp_hit_and_run_metadata.json', mime='application/json', key='hr_dl_meta',
+                         disabled=stale)
+    e[2].button('Use for analysis', key='hr_use', disabled=stale or not samples, on_click=use_for_analysis,
+                args=(csv, f'Inverse PDP (Hit-and-Run): {t.source}, {len(samples)} sample(s)',
+                      dict(meta, inverse_pdp=True, coordinate_unit=t.coordinate_unit, time_unit=t.time_unit)))

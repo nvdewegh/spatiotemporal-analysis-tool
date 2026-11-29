@@ -150,3 +150,48 @@ def test_handoff_keeps_observed_data(upload):
     click(at, 'btn_return_observed')
     at.run()
     assert len(at.session_state['data']) == observed
+
+
+HR = 'Hit-and-Run (adapted from pdp-lib; separate method)'
+
+
+def test_hit_and_run_method_is_separate_and_gated():
+    at = new_session()
+    to_inverse(at)
+    at.selectbox(key='inv_preset').set_value('overtaking').run()
+    click(at, 'inv_freeze')
+    assert at.radio(key='inv_method').value.startswith('Course heuristic')        # default teaching method
+    at.radio(key='inv_method').set_value(HR).run()
+    ok(at)
+    assert any('Hit-and-Run is disabled' in e.value and 'full-episode' in e.value for e in at.error)
+    assert not [b for b in at.button if b.key == 'hr_sample']
+    at.selectbox(key='inv_preset').set_value('full_episode_rough').run()
+    click(at, 'inv_freeze')
+    click(at, 'hr_sample')
+    r = at.session_state['inv_hr']['result']
+    assert r['status'] == 'ok' and r['counts']['distinct'] == 10
+    assert any('10 distinct sample(s)' in s.value for s in at.success)
+    at.number_input(key='hr_seed').set_value(2).run()
+    assert any('Settings changed' in w.value for w in at.warning) and at.button(key='hr_use').disabled
+    click(at, 'hr_sample')
+    at.multiselect(key='hr_anchor').set_value([1, 2]).run()
+    click(at, 'hr_sample')
+    assert at.session_state['inv_hr']['result']['counts']['distinct'] == 0
+    assert any('No distinct alternative' in w.value for w in at.warning)
+
+
+def test_hit_and_run_handoff_keeps_observed_data(upload):
+    at = new_session()
+    observed = len(at.session_state['data'])
+    to_inverse(at)
+    at.selectbox(key='inv_preset').set_value('full_episode_rough').run()
+    click(at, 'inv_freeze')
+    at.radio(key='inv_method').set_value(HR).run()
+    click(at, 'hr_sample')
+    click(at, 'hr_use')
+    s = at.session_state
+    assert s['app_area'] == 'Analysis' and s['data']['config_source'].nunique() == 11
+    assert s['simulated_dataset']['metadata']['source']['revision'].startswith('d7ee1c8')
+    click(at, 'btn_return_observed')
+    at.run()
+    assert len(at.session_state['data']) == observed
