@@ -223,8 +223,8 @@ def render(df, court_type, create_pitch_figure, render_chart, use_dataset):
     if window is None:
         return
     current = _settings(configs, objects, variant, eps_d, eps_s, window, unit, time_unit)
-    st.caption(f"Limits: {qtc.MAX_CONFIGS} configurations, {qtc.MAX_OBJECTS_PER_CONFIG} objects per "
-               f"configuration, {qtc.MAX_PAIR_OBSERVATIONS:,} pair observations.")
+    st.caption(f"Limits: {qtc.MAX_OBJECTS_PER_CONFIG} objects per configuration and "
+               f"{qtc.MAX_PAIR_OBSERVATIONS:,} pair observations in total (configurations × pairs × timestamps).")
     if st.button("Compute QTC", key='qtc_compute', type='primary') or s.pop('_qtc_compute_now', False):
         try:
             analyses = qtc.analyse(df, configs, objects, variant, eps_d, eps_s, *window)
@@ -322,12 +322,16 @@ def _show(df, res, stale, court_type, create_pitch_figure, render_chart):
 
     st.subheader("Export and target")
     meta = res['meta']
+    if 'exports' not in res:   # built once per result, not on every rerun
+        res['exports'] = {'obs': qtc.observations_csv(analyses, meta), 'events': qtc.events_csv(analyses, meta),
+                          'json': qtc.analysis_json(analyses, meta)}
+    exports = res['exports']
     e1, e2, e3 = st.columns(3)
-    e1.download_button("Observations (CSV)", qtc.observations_csv(analyses, meta), file_name='qtc_observations.csv',
+    e1.download_button("Observations (CSV)", exports['obs'], file_name='qtc_observations.csv',
                        mime='text/csv', key='qtc_dl_obs', disabled=stale)
-    e2.download_button("Events (CSV)", qtc.events_csv(analyses, meta), file_name='qtc_events.csv',
+    e2.download_button("Events (CSV)", exports['events'], file_name='qtc_events.csv',
                        mime='text/csv', key='qtc_dl_events', disabled=stale)
-    e3.download_button("Everything (JSON)", qtc.analysis_json(analyses, meta), file_name='qtc_analysis.json',
+    e3.download_button("Everything (JSON)", exports['json'], file_name='qtc_analysis.json',
                        mime='application/json', key='qtc_dl_json', disabled=stale)
     st_ = res['settings']
     if st.button(f"Store configuration {qtc._fmt(a.config)} as QTC target", key='qtc_store_target', disabled=stale,

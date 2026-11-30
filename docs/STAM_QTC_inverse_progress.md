@@ -127,7 +127,7 @@ PYTHONPATH=. python -m pytest tests/test_qtc.py tests/test_qtc_app.py
   - each unordered pair is computed once, as (k, l), with k the earlier object;
   - in a matrix, the row is k and the column is l. The entry (l, k) is the reversed tuple (A ↔ B, D ↔ E), which matches computing (l, k) directly. A test checks this.
 - **`analyse`:** analyses every pair of the selected objects in every selected configuration.
-  - **Workload limits:** 20 configurations, 10 objects per configuration (45 pairs) and 100,000 pair observations in total. If a limit is exceeded, the analysis refuses with a message.
+  - **Workload limits:** 10 objects per configuration (45 pairs) and 200,000 pair observations in total (configurations × pairs × timestamps); there is no separate limit on the number of configurations. Derived tables (events, matrix sequence, exports) are computed once per result. If a limit is exceeded, the analysis refuses with a message.
   - **Pair validation:** each pair is validated as in step 1. A pair that fails validation is reported, and its matrix entries are `undefined`. The other pairs are still computed.
 - **Undefined versus neutral:**
   - `undefined` is never shown as, or merged with, the neutral `0`;

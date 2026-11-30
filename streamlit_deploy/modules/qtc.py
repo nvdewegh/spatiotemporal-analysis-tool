@@ -226,9 +226,8 @@ PAIR_ORDERING = ('objects are sorted by ID (numerically when all IDs are numbers
                  'computed once as (k, l) with k the earlier object; a matrix row is k and a column is l, and '
                  'the entry for (l, k) is the reversed tuple (A <-> B, D <-> E)')
 UNDEFINED = 'undefined'
-MAX_CONFIGS = 20
 MAX_OBJECTS_PER_CONFIG = 10
-MAX_PAIR_OBSERVATIONS = 100_000
+MAX_PAIR_OBSERVATIONS = 200_000   # the workload guard: configurations x pairs x timestamps
 
 STATUS_TEXT = {
     'defined': 'defined',
@@ -306,8 +305,19 @@ class ConfigAnalysis:
     pairs: list                  # PairOutcome, in pair order
     timestamps: np.ndarray       # every observed timestamp of the selected objects in the window
     dt: float = None             # sampling step (None if it cannot be determined)
+    _cache: dict = field(default_factory=dict, repr=False, compare=False)
+
+    def _memo(self, name, build):
+        """A result is never changed after analyse(), so derived tables are computed once per result."""
+        if name not in self._cache:
+            self._cache[name] = build()
+        value = self._cache[name]
+        return value.copy() if isinstance(value, (pd.DataFrame, list)) else value
 
     def valid_timestamps(self):
+        return self._memo('valid_timestamps', self._valid_timestamps)
+
+    def _valid_timestamps(self):
         """Timestamps at which at least one pair has a defined tuple."""
         return [t for t in self.timestamps if any(p.at(t)[1] == 'defined' for p in self.pairs)]
 
@@ -327,11 +337,17 @@ class ConfigAnalysis:
         return m
 
     def matrix_sequence(self):
+        return self._memo('matrix_sequence', self._matrix_sequence)
+
+    def _matrix_sequence(self):
         """One row per valid timestamp; one column per ordered pair (k–l); tuples or 'undefined'."""
         rows = [{'tst': t, **{p.label: p.at(t)[0] or UNDEFINED for p in self.pairs}} for t in self.valid_timestamps()]
         return pd.DataFrame(rows, columns=['tst'] + [p.label for p in self.pairs])
 
     def events(self):
+        return self._memo('events', self._events)
+
+    def _events(self):
         """
         Consecutive identical full matrices merged. Support = the sampled timestamps of the run; the exact
         transition time between two events is not inferred (it lies between end_tst and the next start_tst).
@@ -360,6 +376,9 @@ class ConfigAnalysis:
         return pd.DataFrame(events)
 
     def long_table(self):
+        return self._memo('long_table', self._long_table)
+
+    def _long_table(self):
         rows = []
         comps = VARIANTS[self.variant]
         for p in self.pairs:
@@ -379,8 +398,6 @@ class ConfigAnalysis:
 
 
 def check_workload(df, configs, objects):
-    if len(configs) > MAX_CONFIGS:
-        raise WorkloadError(f'At most {MAX_CONFIGS} configurations at once (selected: {len(configs)}).')
     total = 0
     for c in configs:
         sub = df[(df['config_source'] == c) & df['obj'].isin(objects)]

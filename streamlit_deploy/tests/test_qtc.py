@@ -300,8 +300,22 @@ def test_workload_limits():
     rows = [('c', o, t, float(o), float(t)) for o in range(qtc.MAX_OBJECTS_PER_CONFIG + 1) for t in range(3)]
     with pytest.raises(qtc.WorkloadError, match='objects per configuration'):
         qtc.analyse(frame(rows), ['c'], list(range(20)))
-    with pytest.raises(qtc.WorkloadError, match='configurations'):
-        qtc.analyse(frame(rows), [f'x{i}' for i in range(qtc.MAX_CONFIGS + 1)], [0, 1])
+    # no limit on the number of configurations: 26 small ones are fine
+    many = frame([(f'x{i}', o, t, float(o), float(t)) for i in range(26) for o in range(2) for t in range(5)])
+    assert len(qtc.analyse(many, [f'x{i}' for i in range(26)], [0, 1])) == 26
+    # the pair-observation budget still applies
+    n_t = qtc.MAX_PAIR_OBSERVATIONS // 45 + 1
+    big = frame([('b', o, t, float(o), float(t)) for o in range(10) for t in range(n_t)])
+    with pytest.raises(qtc.WorkloadError, match='pair observations'):
+        qtc.analyse(big, ['b'], list(range(10)))
+
+
+def test_derived_tables_are_computed_once_and_not_shared():
+    a = qtc.analyse(preset_frame(), ['1'], [1, 2], 'C21')[0]
+    first = a.events()
+    first.iloc[0, 0] = 'changed'
+    assert a.events().iloc[0, 0] != 'changed'
+    assert set(a._cache) >= {'events', 'matrix_sequence', 'valid_timestamps'}
 
 
 def test_exports_carry_metadata():
