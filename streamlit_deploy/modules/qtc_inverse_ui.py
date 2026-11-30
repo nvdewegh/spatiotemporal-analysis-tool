@@ -28,7 +28,7 @@ def _unit(u):
 # ---------------------------------------------------------------- target
 def freeze_target():
     s = st.session_state
-    for k in (STATE_KEY, SEARCH_KEY, 'qi_message', 'qi_edits'):
+    for k in (STATE_KEY, SEARCH_KEY, 'qi_message', 'qi_edits', 'qi_show', '_qi_show_n'):
         s.pop(k, None)
     if s.get('qi_source', SRC_PRESET) == SRC_PRESET:
         target = qi.overtaking_target(s.get('qi_preset_variant', 'C21'))
@@ -214,9 +214,11 @@ def _show(run, use_for_analysis, stale):
     if run.message:
         (st.success if c['distinct_outputs'] and 'No distinct' not in run.message else st.warning)(run.message)
     choices = ['0: original'] + [f'{i}: output {i}' for i in range(1, len(run.outputs) + 1)]
-    if st.session_state.get('qi_show') not in choices:
-        st.session_state.pop('qi_show', None)
-    pick = st.selectbox('Show', choices, index=len(choices) - 1, key='qi_show')
+    s = st.session_state
+    if s.get('qi_show') not in choices or s.get('_qi_show_n') != len(choices):
+        s.qi_show = choices[-1]                 # after Generate or Reset, show the newest output
+    s._qi_show_n = len(choices)
+    pick = st.selectbox('Show', choices, key='qi_show')
     i = int(pick.split(':')[0])
     K, L = (t.K0, t.L0) if i == 0 else (run.outputs[i - 1]['K'], run.outputs[i - 1]['L'])
     st.plotly_chart(_traj_figure(t, K, L, 'original' if i == 0 else f'output {i}', run.settings.bounds),

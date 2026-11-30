@@ -122,7 +122,7 @@ def test_numbers_and_displayed_symbols_agree(upload):
     inner = tab.iloc[1:-1]
     for _, r in inner.iterrows():
         assert r['A symbol'] == qtc.symbol(r['A'], 0.5) and r['B symbol'] == qtc.symbol(r['B'], 0.5)
-    assert tab.iloc[0]['tuple'] is None and tab.iloc[0]['status'] == 'endpoint'
+    assert pd.isna(tab.iloc[0]['tuple']) and tab.iloc[0]['status'] == 'endpoint'
 
 
 def test_cursor_moves_matrix_and_explanations(upload):
@@ -157,10 +157,14 @@ def test_changed_settings_mark_result_stale(upload):
     compute(at)
     assert not any('Stale result' in w.value for w in at.warning)
     assert not any(downloads(at).values())
-    # B21 ignores the side threshold, so changing it does not stale a B21 result
+    # B21 ignores the side threshold: a B21 result stays current when eps D, E differs (set while C21 was shown)
     at.radio(key='qtc_variant').set_value('B21').run()
     compute(at)
+    at.radio(key='qtc_variant').set_value('C21').run()
     at.number_input(key='qtc_eps_side').set_value(0.4).run()
+    at.radio(key='qtc_variant').set_value('B21').run()
+    ok(at)
+    assert at.number_input(key='qtc_eps_side').value == 0.4
     assert not any('Stale result' in w.value for w in at.warning)
 
 

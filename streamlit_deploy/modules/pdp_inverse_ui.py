@@ -75,6 +75,8 @@ def freeze_target():
     s.pop(STATE_KEY, None)
     s.pop(HR_KEY, None)
     s.pop('inv_message', None)
+    for key in ('hr_anchor', 'hr_show', 'inv_window', 'inv_manual_block'):     # options depend on the target
+        s.pop(key, None)
     if s.get('inv_source', SRC_PRESET) == SRC_PRESET:
         key = s.get('inv_preset', 'course_12_3')
         target = inv.preset_target(key)
@@ -116,6 +118,9 @@ def _source_panel():
             can_freeze, why = False, msg
         else:
             st_ = spec['settings']
+            for key, options in (('inv_pdp_config', list(st_['configs'])), ('inv_pdp_variant', list(st_['variants']))):
+                if key in s and s[key] not in options:
+                    del s[key]
             c1, c2 = st.columns(2)
             c1.selectbox('Configuration', list(st_['configs']), key='inv_pdp_config')
             c2.selectbox('Variant', list(st_['variants']), format_func=inv.VARIANT_LABELS.get, key='inv_pdp_variant')

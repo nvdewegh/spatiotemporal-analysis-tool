@@ -165,6 +165,16 @@ KEPT_CHOICES += [f'pdp_ref_{kind}_{d}' for kind in ('buffer', 'rough')
                  for d in sorted({d for ids in pdp_reference_systems.DESCRIPTOR_ORDER.values() for d in ids})]
 # Reference-system explorer: systems and mapped channels (otherwise lost while outdated results hide the explorer)
 KEPT_CHOICES += ['pdp_xs_spec_a', 'pdp_xs_spec_b', 'pdp_xe_spec']
+# QTC analysis and the inverse methods (Modelling): kept while another view, model family or method is shown
+KEPT_CHOICES += ['qtc_variant', 'qtc_eps_distance', 'qtc_eps_side', 'qtc_unit', 'qtc_time_unit', 'qtc_start', 'qtc_end',
+                 'qtc_play_interval',
+                 'inv_source', 'inv_preset', 'inv_pdp_config', 'inv_pdp_variant', 'inv_method', 'inv_mode',
+                 'inv_block_len', 'inv_movable', 'inv_seed', 'inv_size', 'inv_budget', 'inv_xmin', 'inv_xmax',
+                 'inv_ymin', 'inv_ymax', 'inv_proposal', 'inv_manual_obs', 'inv_manual_block', 'inv_dx', 'inv_dy',
+                 'inv_n', 'hr_seed', 'hr_n', 'hr_burn', 'hr_thin', 'hr_margin', 'hr_anchor', 'hr_ends',
+                 'qi_source', 'qi_preset_variant', 'qi_pair', 'qi_seed', 'qi_sigma', 'qi_proposals', 'qi_budget',
+                 'qi_xmin', 'qi_xmax', 'qi_ymin', 'qi_ymax', 'qi_fix_k', 'qi_fix_l', 'qi_fix_ends', 'qi_dup_tol',
+                 'qi_iters', 'qi_edit_step']
 KEPT_CHOICES += [f'{prefix}_chan_{side}_{system}' for prefix in ('pdp_xs', 'pdp_mm') for side in ('a', 'b')
                  for system in pdp_reference_systems.SYSTEMS]
 

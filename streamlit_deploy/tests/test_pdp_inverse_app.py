@@ -195,3 +195,24 @@ def test_hit_and_run_handoff_keeps_observed_data(upload):
     click(at, 'btn_return_observed')
     at.run()
     assert len(at.session_state['data']) == observed
+
+
+def test_settings_survive_method_and_family_switches():
+    at = new_session()
+    to_inverse(at)
+    at.selectbox(key='inv_preset').set_value('overtaking_full').run()
+    click(at, 'inv_freeze')
+    at.number_input(key='inv_seed').set_value(4).run()
+    at.number_input(key='inv_budget').set_value(6).run()
+    click(at, 'inv_init')
+    click(at, 'inv_step')
+    at.radio(key='inv_method').set_value(HR).run()                  # the heuristic's widgets are hidden now
+    at.number_input(key='hr_n').set_value(7).run()
+    at.radio(key='mdl_family').set_value('Inverse QTC').run()       # another model family
+    at.radio(key='mdl_family').set_value('Inverse PDP').run()
+    assert at.radio(key='inv_method').value == HR and at.number_input(key='hr_n').value == 7
+    at.radio(key='inv_method').set_value('Course heuristic: local movement and step halving (default)').run()
+    ok(at)
+    assert at.number_input(key='inv_seed').value == 4 and at.number_input(key='inv_budget').value == 6
+    assert not any('Settings changed' in w.value for w in at.warning)
+    assert not at.button(key='inv_use').disabled

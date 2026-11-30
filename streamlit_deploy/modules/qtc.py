@@ -48,8 +48,19 @@ def symbol(value, eps):
     return '+' if value > eps else '-' if value < -eps else '0'
 
 
+def as_text(value):
+    """A symbol or tuple, or None when undefined. pandas 3 stores a missing text value as NaN, not None."""
+    return value if isinstance(value, str) else None
+
+
+def text_column(values):
+    """An object column that keeps None as None (pandas 3 would otherwise turn it into NaN)."""
+    return pd.Series(list(values), dtype=object)
+
+
 def tuple_text(symbols):
     """('-', '+') -> '(-, +)'; None if any symbol is undefined."""
+    symbols = [as_text(s) for s in symbols]
     return None if any(s is None for s in symbols) else '(' + ', '.join(symbols) + ')'
 
 
@@ -102,7 +113,7 @@ class QTCResult:
     @property
     def tuples(self):
         """Tuples at the interior steps, in time order (None where a component is undefined)."""
-        return list(self.table['tuple'].iloc[1:-1])
+        return [as_text(v) for v in self.table['tuple'].iloc[1:-1]]
 
     def sequence_text(self):
         return ' '.join(t if t is not None else '(undefined)' for t in self.tuples)
@@ -139,8 +150,8 @@ def compute(K, L, variant='B21', eps_distance=0.0, eps_side=None, tst=None):
             table[c] = vals[:, j]
     for c in comps:
         eps = eps_d if c in 'AB' else eps_s
-        table[f'q{c}'] = [symbol(v, eps) for v in table[c]]
-    table['tuple'] = [tuple_text(row) for row in table[[f'q{c}' for c in comps]].itertuples(index=False)]
+        table[f'q{c}'] = text_column(symbol(v, eps) for v in table[c])
+    table['tuple'] = text_column(tuple_text(row) for row in table[[f'q{c}' for c in comps]].itertuples(index=False))
     warnings = []
     if 'D' in comps:
         bad = [t for t in table['tst'].iloc[1:-1][table['D'].iloc[1:-1].isna()]]
@@ -282,9 +293,9 @@ class PairOutcome:
         row = tab.iloc[i]
         if i == 0 or i == len(tab) - 1:
             return None, 'endpoint', row
-        if row['tuple'] is None:
+        if as_text(row['tuple']) is None:
             return None, 'coincident', row
-        return row['tuple'], 'defined', row
+        return as_text(row['tuple']), 'defined', row
 
 
 @dataclass
@@ -360,7 +371,7 @@ class ConfigAnalysis:
                 for c in comps:
                     r[c] = float(row[c]) if row is not None and np.isfinite(row[c]) else None
                 for c in comps:
-                    r[f'q{c}'] = row[f'q{c}'] if row is not None and status == 'defined' else None
+                    r[f'q{c}'] = as_text(row[f'q{c}']) if row is not None and status == 'defined' else None
                 r['tuple'] = tup
                 r['status'] = status
                 rows.append(r)

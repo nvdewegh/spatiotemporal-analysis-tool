@@ -106,7 +106,7 @@ def _timeline_figure(pair, variant, eps_d, eps_s, t, unit):
                         subplot_titles=[qtc.COMPONENT_LABELS[c] for c in comps])
     for i, c in enumerate(comps, start=1):
         eps = eps_d if c in 'AB' else eps_s
-        sym = tab[f'q{c}'].tolist()
+        sym = [qtc.as_text(v) for v in tab[f'q{c}']]
         fig.add_trace(go.Scatter(x=tab['tst'], y=tab[c], mode='lines+markers+text', showlegend=False,
                                  text=[s or '' for s in sym], textposition='top center', connectgaps=False,
                                  line=dict(color='#bbbbbb'),
@@ -160,7 +160,7 @@ def _cursor_view(df, a, pair, valid, res, court_type, create_pitch_figure, rende
         st.caption(qtc.STATUS_TEXT[status])
     if row is not None:
         for c in qtc.VARIANTS[a.variant]:
-            sym = row[f'q{c}'] if status == 'defined' else None
+            sym = qtc.as_text(row[f'q{c}']) if status == 'defined' else None
             eps = res['settings']['eps_distance'] if c in 'AB' else res['settings']['eps_side']
             st.markdown('- ' + qtc.explain_component(c, row[c], sym, pair.k, pair.l, eps, unit))
     raw = pd.DataFrame([{'pair (k–l)': p.label, **{c: (r[c] if r is not None else np.nan)
@@ -300,11 +300,12 @@ def _show(df, res, stale, court_type, create_pitch_figure, render_chart):
     else:
         tab = pair.result.table.copy()
         tab['status'] = [pair.at(t)[1] for t in tab['tst']]
-        tab['tuple'] = tab['tuple'].where(tab['status'] == 'defined', None)
+        tab['tuple'] = qtc.text_column(qtc.as_text(v) if st_ == 'defined' else None
+                                       for v, st_ in zip(tab['tuple'], tab['status']))
         shown = tab.rename(columns={f'q{c}': f'{c} symbol' for c in comps})
         st.dataframe(shown.style.format({c: '{:.4f}' for c in comps}, na_rep=qtc.UNDEFINED)
-                     .format({'tuple': lambda v: v or qtc.UNDEFINED,
-                              **{f'{c} symbol': (lambda v: v or qtc.UNDEFINED) for c in comps}}),
+                     .format({'tuple': lambda v: qtc.as_text(v) or qtc.UNDEFINED,
+                              **{f'{c} symbol': (lambda v: qtc.as_text(v) or qtc.UNDEFINED) for c in comps}}),
                      hide_index=True, width='stretch')
         st.markdown("**Tuple sequence**")
         st.code(pair.result.sequence_text(), language=None)

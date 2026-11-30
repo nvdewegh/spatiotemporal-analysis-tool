@@ -94,7 +94,7 @@ def forward_tuples(target, K, L):
     """The authority: the full forward QTC sequence (step 1 engine) with the target's settings."""
     res = qtc.compute(K, L, target.variant, target.eps_distance,
                       target.eps_side if target.variant == 'C21' else None, np.array(target.timestamps))
-    return tuple(res.table['tuple'])
+    return tuple(qtc.as_text(v) for v in res.table['tuple'])
 
 
 def mismatch_steps(target, tuples):

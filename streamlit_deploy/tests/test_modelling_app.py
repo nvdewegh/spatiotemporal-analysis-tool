@@ -260,8 +260,9 @@ def test_stale_ca_comparison_is_not_shown(upload):
 def test_demonstrations_restore_canonical_life(upload):
     at = new_session()
     to_model(at, 'Cellular automata')
-    # an earlier experiment with another automaton
-    at.text_input(key='mdl_cellular_automata_birth').set_value('36').run()
+    # an earlier experiment with another automaton (B2 is valid for von Neumann's 4 neighbours; B36 would not be,
+    # and then Initialise is rightly disabled)
+    at.text_input(key='mdl_cellular_automata_birth').set_value('2').run()
     at.selectbox(key='mdl_cellular_automata_neighbourhood').set_value('von_neumann').run()
     at.selectbox(key='mdl_cellular_automata_update').set_value('random_sequential').run()
     at.radio(key='mdl_cellular_automata_boundary').set_value('toroidal').run()
